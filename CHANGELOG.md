@@ -1,3 +1,13 @@
+## 0.8.19 (2026-11-29)
+
+### 🩹 Fixes
+
+- feat(crypto): add `npx @qnx/crypto generate-keys`, which asks for the algorithms and files and creates the auth token keys as .env lines and a public JWKS, and generateAuthKeys() to do the same in code. generateAuthToken and decryptAuthToken read the optional JWT_ALG and JWE_ALG (default ES256 and ECDH-ES+A128KW) ([6a36ad1](https://github.com/yatendra121/qnx/commit/6a36ad1))
+
+### ❤️ Thank You
+
+- yatendra121
+
 ## 0.8.18 (2026-11-24)
 
 ### 🩹 Fixes
