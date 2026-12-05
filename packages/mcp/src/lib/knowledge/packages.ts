@@ -111,13 +111,15 @@ export const packages: PackageInfo[] = [
         scope: 'client',
         docsTool: 'get-client-docs { "topic": "all" }',
         exports: [
-            cls('ApiSuccessResponse', 'new ApiSuccessResponse<T>(body); getData(): T, getMessage(): string | undefined'),
+            cls('ApiSuccessResponse', 'new ApiSuccessResponse<T, Extra>(body); getData(): T, getMessage(): string | undefined, getField(name): Extra[name] for setAdditional fields such as total'),
             cls('ApiErrorResponse', 'new ApiErrorResponse(body); getError(): string | undefined, getErrorCode(): string, getErrors(): ApiResponseErrors'),
-            cls('ApiResponse', 'new ApiResponse<T>(body?); getData(): T | undefined, getMessage(), getError(), getErrorCode(), getErrors()'),
-            type('ApiResponseValue', 'ApiResponseValue<T>: data?, message?, error?, errorCode?, errors?, serverError?, plus setAdditional fields'),
-            type('ApiSuccessResponseValue', 'ApiSuccessResponseValue<T>: data?, message?, plus setAdditional fields'),
+            cls('ApiResponse', 'new ApiResponse<T, Extra>(body?); getData(): T | undefined, getMessage(), getError(), getErrorCode(), getErrors(), getField(name): Extra[name] | undefined'),
+            fn('isApiErrorResponse', 'isApiErrorResponse(value: unknown): value is ApiErrorResponseValue. True for an object with a string errorCode, which every @qnx/response error body has, whatever its status'),
+            type('ApiResponseValue', 'ApiResponseValue<T, Extra>: data?, message?, error?, errorCode?, errors?, serverError?, plus setAdditional fields typed by Extra, all optional'),
+            type('ApiSuccessResponseValue', 'ApiSuccessResponseValue<T, Extra>: data?, message?, plus setAdditional fields typed by Extra'),
             type('ApiErrorResponseValue', 'ApiErrorResponseValue: errorCode, message?, error?, errors?, serverError?'),
-            type('ApiResponseErrors', 'ApiResponseErrors = Record<string, string[]>')
+            type('ApiResponseErrors', 'ApiResponseErrors = Record<string, string[]>'),
+            type('ApiErrorCode', "ApiErrorCode = 'validation_failed' | 'bad_request' | 'unauthenticated' | 'forbidden' | 'not_found' | 'conflict' | 'too_many_requests' | 'server_error' | (string & {}). What getErrorCode() returns: the built-in codes for autocomplete, or your own")
         ],
         notes: ['It reads a body you already have; it makes no requests. getErrors() is {} when there are none. See get-client-docs { "topic": "upgrading" } for what changed from 0.x.']
     },

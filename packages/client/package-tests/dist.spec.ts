@@ -56,7 +56,7 @@ describe.each([
             Object.keys(client)
                 .filter((key) => key !== 'default')
                 .sort()
-        ).toEqual(['ApiErrorResponse', 'ApiResponse', 'ApiSuccessResponse'])
+        ).toEqual(['ApiErrorResponse', 'ApiResponse', 'ApiSuccessResponse', 'isApiErrorResponse'])
     })
 
     it('keeps the class names unminified', () => {
@@ -68,5 +68,8 @@ describe.each([
         expect(new client.ApiSuccessResponse({ data: 1 }).getData()).toBe(1)
         const error = new client.ApiErrorResponse({ errorCode: 'not_found', error: 'No.' })
         expect([error.getErrorCode(), error.getError(), error.getErrors()]).toEqual(['not_found', 'No.', {}])
+        expect(client.isApiErrorResponse({ errorCode: 'not_found' })).toBe(true)
+        expect(client.isApiErrorResponse({ data: 1 })).toBe(false)
+        expect(new client.ApiSuccessResponse<number[], { total: number }>({ data: [1], total: 9 }).getField('total')).toBe(9)
     })
 })

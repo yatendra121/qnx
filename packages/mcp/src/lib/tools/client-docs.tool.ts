@@ -81,7 +81,44 @@ async function createUser(input: { email: string; name: string }) {
 }
 \`\`\`
 
-The error body is in Angular's \`HttpErrorResponse.error\` and in ofetch's \`FetchError.data\` (Nuxt's \`$fetch\`).`,
+The error body is in Angular's \`HttpErrorResponse.error\` and in ofetch's \`FetchError.data\` (Nuxt's \`$fetch\`).
+
+**Decide by the body, not the status.** \`isApiErrorResponse(body)\` is true for every error body \`@qnx/response\` sends, whatever its status, and false for a success or a body from something else, such as a proxy's HTML page. A status list such as 400 and 422 misses the field errors of a 409 \`ConflictError\` and the messages of 403, 404 and 429:
+
+\`\`\`ts
+import axios from 'axios'
+import { ApiErrorResponse, isApiErrorResponse } from '@qnx/client'
+
+declare function setErrors(errors: Record<string, string[]>): void
+declare function toast(message: string): void
+
+async function save(input: { email: string }) {
+  try {
+    await axios.post('/api/users', input)
+  } catch (thrown) {
+    const body: unknown = axios.isAxiosError(thrown) ? thrown.response?.data : undefined
+    if (!isApiErrorResponse(body)) throw thrown // no response, cancelled, or not from the API
+    const error = new ApiErrorResponse(body)
+    setErrors(error.getErrors())
+    toast(error.getError() ?? 'Something went wrong.')
+  }
+}
+\`\`\`
+
+**Lists with paging.** The server sends \`{ data: [...], total, page }\` with \`setAdditional\`. Declare those fields as the second type argument:
+
+\`\`\`ts
+import { ApiSuccessResponse } from '@qnx/client'
+
+type User = { id: number }
+declare const body: { data: User[]; total: number; page: number }
+
+const list = new ApiSuccessResponse<User[], { total: number; page: number }>(body)
+const users = list.getData() // User[]
+const total = list.getField('total') // number
+\`\`\`
+
+\`ApiResponse<T, Extra>\` has the same \`getField()\`, returning \`Extra[name] | undefined\`, as an error body has no paging fields.`,
 
     errors: `## \`ApiErrorResponse\`
 
@@ -103,7 +140,7 @@ if (error.getErrorCode() === 'validation_failed') setErrors(error.getErrors())
 const emailMessage = error.getErrors().email?.[0]
 \`\`\`
 
-\`ApiResponse\` has the same getters plus \`getData()\` and \`getMessage()\`, for a body that may be either. An error body always has an \`errorCode\`, and a success never does.`,
+\`ApiResponse\` has the same getters plus \`getData()\` and \`getMessage()\`, for a body that may be either. An error body always has an \`errorCode\`, and a success never does. \`isApiErrorResponse(body)\` checks exactly that, and narrows an \`unknown\` body to \`ApiErrorResponseValue\`.`,
 
     types: `## TypeScript Types
 
@@ -120,10 +157,11 @@ const user = new ApiResponse(body).getData() // User | undefined
 
 | Type | Description |
 | --- | --- |
-| \`ApiResponseValue<T>\` | Any body: \`data\`, \`message\`, \`error\`, \`errorCode\`, \`errors\`, \`serverError\`, all optional, plus \`setAdditional\` fields |
-| \`ApiSuccessResponseValue<T>\` | \`{ data?, message? }\` plus \`setAdditional\` fields |
+| \`ApiResponseValue<T, Extra>\` | Any body: \`data\`, \`message\`, \`error\`, \`errorCode\`, \`errors\`, \`serverError\`, all optional, plus \`setAdditional\` fields typed by \`Extra\` |
+| \`ApiSuccessResponseValue<T, Extra>\` | \`{ data?, message? }\` plus \`setAdditional\` fields, typed by \`Extra\` |
 | \`ApiErrorResponseValue\` | \`{ errorCode, message?, error?, errors?, serverError? }\` |
-| \`ApiResponseErrors\` | \`Record<string, string[]>\` |`,
+| \`ApiResponseErrors\` | \`Record<string, string[]>\` |
+| \`ApiErrorCode\` | What \`getErrorCode()\` returns: \`'validation_failed'\`, \`'bad_request'\`, \`'unauthenticated'\`, \`'forbidden'\`, \`'not_found'\`, \`'conflict'\`, \`'too_many_requests'\`, \`'server_error'\`, or your own code |`,
 
     upgrading: `## Upgrading from 0.x
 

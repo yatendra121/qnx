@@ -171,7 +171,7 @@ app.patch(
             body: z.object({ email: z.email(), role: z.enum(['admin', 'member']) })
         },
         async (req) => {
-            // req.params.teamId is a number, req.query.notify is 'yes' | 'no', and req.body is typed.
+            // req.params.teamId is a number, req.query.notify is 'yes' | 'no', and req.body has the schema's type.
             return { teamId: req.params.teamId, notify: req.query.notify, ...req.body }
         }
     )
@@ -289,6 +289,12 @@ The classes and types keep their names, and the package still only reads a respo
 | `T` defaulted to `any` | `unknown`: pass the type, as in `new ApiSuccessResponse<User>(body)` |
 | `serverError: any` | `{ name?: string; message?: string; stack?: string }` |
 | The IIFE build for `<script>` tags | Removed. Load the ESM build from a CDN |
+
+New:
+
+- `isApiErrorResponse(body)` is true for every error body `@qnx/response` sends, whatever its status, and narrows it for `ApiErrorResponse`. Use it instead of a list of statuses such as 400 and 422, which misses the field errors of a 409 `ConflictError` and the messages of 403, 404 and 429.
+- `getErrorCode()` returns `ApiErrorCode`, which lists the built-in codes, so editors suggest them, and still accepts your own.
+- `ApiSuccessResponse<T, Extra>` and `ApiResponse<T, Extra>` type the fields added with `setAdditional`, and `getField('total')` reads them, for lists with paging.
 
 ## @qnx/pino (new)
 

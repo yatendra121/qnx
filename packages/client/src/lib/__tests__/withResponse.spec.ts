@@ -4,9 +4,11 @@ import type { AddressInfo } from 'node:net'
 import axios from 'axios'
 import express from 'express'
 import { z } from 'zod'
-import { ConflictError, NotFoundError, UnauthenticatedUserError, ValidationError } from '@qnx/errors'
+import * as errors from '@qnx/errors'
+import { ConflictError, ForbiddenError, NotFoundError, TooManyRequestsError, UnauthenticatedUserError, ValidationError } from '@qnx/errors'
 import { apiErrorHandler, asyncValidatorHandler, initializeApiResponse, notFoundHandler, setResponseOptions } from '@qnx/response'
-import { ApiErrorResponse, ApiResponse, ApiSuccessResponse } from '@qnx/client'
+import { ApiErrorResponse, ApiResponse, ApiSuccessResponse, isApiErrorResponse } from '@qnx/client'
+import { builtInErrorCodes } from './builtInErrorCodes'
 
 let server: Server
 let base: string
@@ -29,6 +31,11 @@ beforeAll(async () => {
     app.get('/conflict', asyncValidatorHandler(async () => {
         throw new ConflictError('Email is taken.', { code: 'email_taken', errors: { email: 'Email is taken.' } })
     }))
+    app.get('/users', asyncValidatorHandler(async () =>
+        initializeApiResponse().setData([{ id: 1, name: 'Ada' }]).setAdditional({ total: 41, page: 1 })
+    ))
+    app.get('/admin', asyncValidatorHandler(async () => { throw new ForbiddenError('Admins only.') }))
+    app.get('/slow-down', asyncValidatorHandler(async () => { throw new TooManyRequestsError('Try again in a minute.') }))
     app.get('/me', asyncValidatorHandler(async () => { throw new UnauthenticatedUserError('Session expired.') }))
     app.get('/crash', asyncValidatorHandler(async () => { throw new Error('db password is wrong') }))
     app.use(notFoundHandler)
@@ -95,5 +102,67 @@ describe('error responses', () => {
         const response = new ApiErrorResponse(await body('/users/7', { method: 'PUT' }))
         expect(response.getError()).toBe('Email is invalid.')
         expect(response.getErrors()).toEqual({ email: ['Email is invalid.'], name: ['Too short.', 'Needs a letter.'] })
+    })
+})
+
+describe('a paginated list', () => {
+    it('gives the data and the fields added with setAdditional', async () => {
+        const response = new ApiSuccessResponse<Array<{ id: number; name: string }>, { total: number; page: number }>(await body('/users'))
+        expect(response.getData()).toEqual([{ id: 1, name: 'Ada' }])
+        expect(response.getField('total')).toBe(41)
+        expect(response.getField('page')).toBe(1)
+    })
+
+    it('reads the same fields through ApiResponse', async () => {
+        const response = new ApiResponse<Array<{ id: number; name: string }>, { total: number }>(await body('/users'))
+        expect(response.getErrorCode()).toBeUndefined()
+        expect(response.getField('total')).toBe(41)
+        const error = new ApiResponse<unknown, { total: number }>(await body('/users/0'))
+        expect(error.getErrorCode()).toBe('not_found')
+        expect(error.getField('total')).toBeUndefined()
+    })
+})
+
+describe('isApiErrorResponse', () => {
+    it.each([
+        ['/users', 'POST', { email: 'nope' }, 400],
+        ['/me', 'GET', undefined, 401],
+        ['/admin', 'GET', undefined, 403],
+        ['/users/0', 'GET', undefined, 404],
+        ['/conflict', 'GET', undefined, 409],
+        ['/slow-down', 'GET', undefined, 429],
+        ['/crash', 'GET', undefined, 500]
+    ])('is true for every error body: %s %s', async (path, method, input, status) => {
+        const response = await axios.request({ url: base + path, method, data: input, validateStatus: () => true })
+        expect(response.status).toBe(status)
+        expect(isApiErrorResponse(response.data)).toBe(true)
+        expect(new ApiErrorResponse(response.data).getError()).toEqual(expect.any(String))
+    })
+
+    it('is false for a success body', async () => {
+        expect(isApiErrorResponse(await body('/users/7'))).toBe(false)
+        expect(isApiErrorResponse(await body('/users'))).toBe(false)
+    })
+
+    it('reads the body of an error axios throws, whatever its status', async () => {
+        const thrown = await axios.get(base + '/conflict').catch((error: unknown) => error)
+        if (!axios.isAxiosError(thrown)) throw new Error('expected an AxiosError')
+        const data: unknown = thrown.response?.data
+        expect(isApiErrorResponse(data)).toBe(true)
+        if (isApiErrorResponse(data)) expect(new ApiErrorResponse(data).getErrors()).toEqual({ email: ['Email is taken.'] })
+    })
+})
+
+describe('ApiErrorCode', () => {
+    it('lists exactly the codes the @qnx/errors classes send', () => {
+        // Every built-in class, so a new class or code in @qnx/errors must be added to ApiErrorCode.
+        const sent = new Set<string>()
+        for (const [name, value] of Object.entries(errors)) {
+            if (typeof value !== 'function' || name === 'ApiError') continue
+            const ErrorClass = value as new (message: string, options: { key: string }) => { code?: string }
+            const code = new ErrorClass('x', { key: 'field' }).code
+            if (code) sent.add(code)
+        }
+        expect([...sent].sort()).toEqual([...builtInErrorCodes].sort())
     })
 })

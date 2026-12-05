@@ -1,4 +1,4 @@
-import { ApiErrorResponse, ApiResponse, ApiSuccessResponse } from '@qnx/client'
+import { ApiErrorResponse, ApiResponse, ApiSuccessResponse, isApiErrorResponse } from '@qnx/client'
 
 describe('ApiResponse', () => {
     it('reads every field of a body', () => {
@@ -56,5 +56,47 @@ describe('ApiErrorResponse', () => {
 
     it('gives {} for an error without field errors', () => {
         expect(new ApiErrorResponse({ errorCode: 'not_found', error: 'Not found.' }).getErrors()).toEqual({})
+    })
+})
+
+describe('isApiErrorResponse', () => {
+    it('is true for a body with a string errorCode', () => {
+        expect(isApiErrorResponse({ errorCode: 'not_found', message: 'No such user.' })).toBe(true)
+        expect(isApiErrorResponse({ errorCode: '' })).toBe(true)
+    })
+
+    it.each([
+        ['a success', { data: 1, message: 'Saved.' }],
+        ['an errorCode that is not a string', { errorCode: 404 }],
+        ['an HTML page', '<html>502 Bad Gateway</html>'],
+        ['null', null],
+        ['undefined', undefined],
+        ['an array', []]
+    ])('is false for %s', (_name, value) => {
+        expect(isApiErrorResponse(value)).toBe(false)
+    })
+})
+
+describe('ApiSuccessResponse.getField', () => {
+    it('reads a field the server added', () => {
+        const response = new ApiSuccessResponse<number[], { total: number; page: number }>({ data: [1], total: 9, page: 2 })
+        expect(response.getField('total')).toBe(9)
+        expect(response.getField('page')).toBe(2)
+    })
+
+    it('is undefined for a field the body does not have', () => {
+        expect(new ApiSuccessResponse({ data: 1 }).getField('total')).toBeUndefined()
+    })
+})
+
+describe('ApiResponse.getField', () => {
+    it('reads a field the server added', () => {
+        const response = new ApiResponse<number[], { total: number }>({ data: [1], total: 9 })
+        expect(response.getField('total')).toBe(9)
+    })
+
+    it('is undefined for an error body, or without a body', () => {
+        expect(new ApiResponse<number[], { total: number }>({ errorCode: 'not_found' }).getField('total')).toBeUndefined()
+        expect(new ApiResponse<number[], { total: number }>().getField('total')).toBeUndefined()
     })
 })
