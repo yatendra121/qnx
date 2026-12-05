@@ -1,3 +1,13 @@
+## 1.0.0-beta.2 (2026-12-05)
+
+### 🩹 Fixes
+
+- @qnx/client: add isApiErrorResponse(body) to recognise every @qnx/response error body whatever its status, typed setAdditional fields with getField() on ApiSuccessResponse and ApiResponse, and the ApiErrorCode type for getErrorCode(). Docs: a New in 1.0 section in BREAKING_CHANGES.md, and which version the hosted MCP server covers ([8c56dd5](https://github.com/yatendra121/qnx/commit/8c56dd5))
+
+### ❤️ Thank You
+
+- yatendra121
+
 ## 1.0.0-beta.1 (2026-12-05)
 
 ### 🩹 Fixes

@@ -2,7 +2,7 @@
   "name": "@qnx/errors",
   "description": "HTTP error classes for Express APIs: 400, 401, 403, 404, 409, 429 and 500, with field errors and codes",
   "author": "Yatendra Kushwaha <https://github.com/yatendra121>",
-  "version": "1.0.0-beta.1",
+  "version": "1.0.0-beta.2",
   "license": "MIT",
   "funding": "https://github.com/sponsors/yatendra121",
   "homepage": "https://github.com/yatendra121/qnx/tree/main/packages/errors",

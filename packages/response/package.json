@@ -2,7 +2,7 @@
   "name": "@qnx/response",
   "description": "Express handlers that validate requests, send consistent JSON responses and turn thrown errors into error responses",
   "author": "Yatendra Kushwaha <https://github.com/yatendra121>",
-  "version": "1.0.0-beta.1",
+  "version": "1.0.0-beta.2",
   "license": "MIT",
   "funding": "https://github.com/sponsors/yatendra121",
   "homepage": "https://github.com/yatendra121/qnx/tree/main/packages/response",
