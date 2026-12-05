@@ -112,6 +112,16 @@ Or use a scoped endpoint to keep the tool list focused:
 
 **Supported scopes:** `errors` · `response` · `client` · `crypto` · `winston` · `log`
 
+#### Which version the hosted server covers
+
+The hosted endpoint always serves the docs for the current `latest` release of the `@qnx/*` packages. `initialize` reports that version in `serverInfo.version`. If your project uses a different major version, or a prerelease, run the matching server over [stdio](#stdio-via-npx):
+
+| Your packages | Use |
+| ------------- | --- |
+| Current `latest` | The hosted endpoint, or `npx -y @qnx/mcp` |
+| Prerelease (`next`) | `npx -y @qnx/mcp@next` |
+| An older major, such as 0.x | `npx -y @qnx/mcp@0` |
+
 #### Calling it directly (raw HTTP / curl)
 
 The server is stateless, so there is no handshake or session to manage. Send JSON-RPC requests with `POST`. MCP clients still call `initialize` first, and that works as usual.

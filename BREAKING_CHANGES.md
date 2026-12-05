@@ -15,6 +15,8 @@ All `@qnx/*` packages share one version number, so every package moved to 1.0. O
 
 `@qnx/winston` has its own notes in [its README](packages/winston/README.md#-migrating-from-0x). For new projects, use `@qnx/pino`.
 
+The hosted MCP server at `https://qnx-mcp-server.vercel.app/mcp` always serves the docs for the current `latest` release. Until 1.0 is final, that is 0.8.19. To get the 1.0 docs during the beta, run it over stdio with `npx -y @qnx/mcp@next`. Once 1.0 is final, the hosted server serves 1.0, and projects still on 0.x get matching docs with `npx -y @qnx/mcp@0`.
+
 ## Install
 
 A `^0.x` range in your package.json never installs 1.0, so nothing changes until you edit it. Upgrade `@qnx/response` and `@qnx/errors` together: `@qnx/response` 1.0 needs `@qnx/errors` 1.0.
@@ -141,6 +143,83 @@ A 1.0 error body:
   "errors": { "email": ["Email is required."] }
 }
 ```
+
+### New in 1.0
+
+**Schema validation in `asyncValidatorHandler`.** Pass schemas for `body`, `query` and `params` as the first argument, and your function runs only when they all pass:
+
+- It works with zod 3.24 or later, valibot, ArkType and any other [Standard Schema](https://standardschema.dev) library. `@qnx/response` doesn't depend on any of them.
+- Every part is checked before responding, so the client gets one 400 with the field errors of all three. Each field is keyed by its name, such as `email`. An error about a whole part, such as a missing body, is keyed `body`, `query` or `params`.
+- `req.body`, `req.query` and `req.params` are replaced with the schemas' output, so coercions and defaults apply, and TypeScript knows their types. This works with Express 5's read-only `req.query` too.
+- A schema key other than `body`, `query` or `params`, or a value that isn't a schema, throws when the route is registered, not on the first request.
+- Schemas are optional. `asyncValidatorHandler(async (req) => ...)` still works, and a ZodError thrown by `schema.parse()` in your function still sends a 400.
+
+```ts
+import express from 'express'
+import { z } from 'zod'
+import { apiErrorHandler, asyncValidatorHandler } from '@qnx/response'
+
+const app = express()
+app.use(express.json())
+
+app.patch(
+    '/teams/:teamId/users',
+    asyncValidatorHandler(
+        {
+            params: z.object({ teamId: z.coerce.number().int() }),
+            query: z.object({ notify: z.enum(['yes', 'no']).default('no') }),
+            body: z.object({ email: z.email(), role: z.enum(['admin', 'member']) })
+        },
+        async (req) => {
+            // req.params.teamId is a number, req.query.notify is 'yes' | 'no', and req.body is typed.
+            return { teamId: req.params.teamId, notify: req.query.notify, ...req.body }
+        }
+    )
+)
+
+app.use(apiErrorHandler)
+```
+
+`PATCH /teams/abc/users?notify=maybe` with the body `{ "email": "nope" }` gets:
+
+```json
+{
+  "message": "Invalid input: expected number, received NaN",
+  "error": "Invalid input: expected number, received NaN",
+  "errorCode": "validation_failed",
+  "errors": {
+    "teamId": ["Invalid input: expected number, received NaN"],
+    "notify": ["Invalid option: expected one of \"yes\"|\"no\""],
+    "email": ["Invalid email address"],
+    "role": ["Invalid option: expected one of \"admin\"|\"member\""]
+  }
+}
+```
+
+**Response options.** `setResponseOptions` replaces `setCallback`:
+
+| Option | What it does |
+| --- | --- |
+| `onServerError(error, req)` | Called for every error that ends as a 5xx, after the response is sent, for example to log it. Without it, errors go to `console.error` |
+| `mapError(error, req)` | Turns errors that aren't an `ApiError`, such as a database's unique-key error, into one, so handlers need no try/catch. Return `undefined` to keep the 500 |
+| `exposeServerError` | Sends an unexpected error's name, message and stack as `serverError`. Off by default, for development |
+| `serverErrorMessage` | The `message` of a 500 for an unexpected error |
+
+```ts
+import { ConflictError } from '@qnx/errors'
+import { setResponseOptions } from '@qnx/response'
+
+setResponseOptions({
+    mapError: (error) =>
+        error instanceof Error && 'code' in error && error.code === '23505'
+            ? new ConflictError('That email is already registered.', { cause: error })
+            : undefined
+})
+```
+
+**Middleware.** `notFoundHandler` sends a 404 in the same format for routes that don't exist. `apiErrorHandler` sends errors passed to `next(error)` and body-parser errors, such as invalid JSON, in the same format too. Register both after your routes.
+
+**Error classes.** `@qnx/errors` adds `BadRequestError`, `NotFoundError`, `ForbiddenError`, `ConflictError` and `TooManyRequestsError`. Throw them from any handler, and every error response has an `errorCode`. See [New](#new) under `@qnx/errors`.
 
 ### Code you can delete
 
