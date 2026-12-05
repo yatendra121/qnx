@@ -1,0 +1,240 @@
+# Breaking changes in 1.0
+
+1.0 redesigns `@qnx/response`, `@qnx/errors` and `@qnx/client`, and adds `@qnx/pino`. This page lists everything that changed since 0.8.19 and what to do about it.
+
+All `@qnx/*` packages share one version number, so every package moved to 1.0. Only the packages below have breaking changes.
+
+| Package | Breaking changes | Section |
+| --- | --- | --- |
+| `@qnx/errors` | Yes | [@qnx/errors](#qnxerrors) |
+| `@qnx/response` | Yes | [@qnx/response](#qnxresponse) |
+| `@qnx/client` | Yes | [@qnx/client](#qnxclient) |
+| `@qnx/pino` | New package | [@qnx/pino](#qnxpino-new) |
+| `@qnx/crypto`, `@qnx/log`, `@qnx/message`, `@qnx/core-helpers`, `@qnx/interfaces` | No: same code, new version number | |
+| `@qnx/mcp` | No: same tools, with docs updated for 1.0 | |
+
+`@qnx/winston` has its own notes in [its README](packages/winston/README.md#-migrating-from-0x). For new projects, use `@qnx/pino`.
+
+## Install
+
+A `^0.x` range in your package.json never installs 1.0, so nothing changes until you edit it. Upgrade `@qnx/response` and `@qnx/errors` together: `@qnx/response` 1.0 needs `@qnx/errors` 1.0.
+
+The beta is published under the `next` tag:
+
+```bash
+npm install @qnx/response@next @qnx/errors@next
+```
+
+```bash
+npm install @qnx/client@next
+```
+
+After the final release:
+
+```bash
+npm install @qnx/response@^1.0.0 @qnx/errors@^1.0.0
+```
+
+## Requirements and packaging
+
+These apply to `@qnx/response`, `@qnx/errors` and `@qnx/client`.
+
+| 0.x | 1.0 | What to do |
+| --- | --- | --- |
+| Any Node.js version | Node.js 18 or later | Upgrade Node |
+| IIFE builds for `<script>` tags (`unpkg`, `jsdelivr`) | Removed | In a browser, load the ESM build from a CDN, such as `https://cdn.jsdelivr.net/npm/@qnx/client/+esm` |
+| TypeScript allowed `import response from '@qnx/response'` in ESM projects, which Node then rejected | Each build has its own declarations, so TypeScript reports it | Use named imports: `import { asyncValidatorHandler } from '@qnx/response'` |
+| `@qnx/response` needed the `zod` 4 peer dependency | No `zod` dependency: any Standard Schema library works, including zod 3.24+ and 4, valibot and ArkType | Nothing, or remove `zod` if you only installed it for this package |
+| `@qnx/response` accepted `@qnx/errors` 0.8.8 or later | It needs `@qnx/errors` 1.0 | Upgrade both together |
+
+## @qnx/errors
+
+Every constructor takes `(message, options)`. Every error has the same `status`, `errors` and `code` properties, and each built-in class has a fixed status.
+
+### Code that no longer works
+
+TypeScript reports each of these. In JavaScript, the 0.x forms throw a `TypeError` that shows the 1.0 form.
+
+| 0.x | 1.0 |
+| --- | --- |
+| `new ApiError(message, 404)` | `new ApiError(message, { status: 404 })` |
+| `new ApiError(message, 409, { errRes: { errors } })` | `new ApiError(message, { status: 409, errors })` |
+| `new ValidationError(message, { errRes: { errors } })` | `new ValidationError(message, { errors })` |
+| `super(message, 404)` in your own classes | `super(message, { status: 404 })` |
+| `error.getCode()`, `error.errorCode` | `error.status` |
+| `error.getErrorResponse()?.errors`, `error.errorResponse` | `error.errors` |
+| `ApiResponseErrorsValue` | A plain object: `(errors[key] ??= []).push(message)` |
+| `setErrorCodes({ VALIDATION_ERROR_CODE: 422 })` | Removed: statuses are fixed. For a 422, use `new ApiError(message, { status: 422, errors })` |
+| `errorCodes`, the `ErrorCodes` type | Removed |
+| The `ErrorResponse` type | `{ errors?: ApiResponseErrors }`, or `ApiResponseErrors` directly |
+| `new ApiError(message, { status: 200 })` or another status below 400 | Throws a `RangeError`: an `ApiError` status is from 400 to 599 |
+
+### Behaviour that changed
+
+| 0.x | 1.0 |
+| --- | --- |
+| `setErrorCodes` could send errors with status 200 | Errors always have their real status: 400, 401, 404, 500... There is no option to keep 200, so update clients that only read the body first |
+| `JSON.stringify(error)` gave `{ name, status, errors, code }` | It also has `message` |
+| `this.name = 'PaymentRequiredError'` was needed in your own classes | The class name is used |
+
+### New
+
+- `BadRequestError` (400), `NotFoundError` (404), `ForbiddenError` (403), `ConflictError` (409) and `TooManyRequestsError` (429). Replace your own copies of these classes with them.
+- Every class takes optional `{ errors, code, cause }`. Field errors can be a string or a list per field. `cause` is kept for logs and never sent.
+- `InvalidValueError`, `UnauthenticatedUserError` and `ServerError` keep their constructors. `ServerError`'s message is now optional.
+
+## @qnx/response
+
+### Code that no longer works
+
+TypeScript reports each of these. In JavaScript, a removed function is `undefined` when called.
+
+| 0.x | 1.0 |
+| --- | --- |
+| `apiResponse.response(res)` | `apiResponse.send(res)` |
+| `setCallback({ logger: { serverError } })` | `setResponseOptions({ onServerError: (error, req) => ... })` |
+| `invalidValueApiResponse(res, key, message)`, `throwInvalidValueApiResponse(key, message)` | `throw new InvalidValueError(message, { key })` |
+| `invalidApiResponse(res, errors)` | `throw new ValidationError('Validation failed', { errors })`, or `errorApiResponse(res, ...)` outside a handler |
+| `unauthenticateApiResponse(res)` | `throw new UnauthenticatedUserError()`, or `errorApiResponse(res, new UnauthenticatedUserError())` outside a handler |
+| `serverErrorApiResponse(res, error)` | `errorApiResponse(res, error)` |
+| `ApiResponseErrorsValue` | A plain object |
+| `errorFormatter` (express-validator) | `formatWith(({ msg }) => [msg])` |
+| `resourceRoute(router, controller)` | Register each route with `router.get(...)` and `asyncValidatorHandler` |
+| `.setError(message)` | `.setMessage(message)`. On an error response, `error` is always the same as `message` |
+| `.setServerError(error)` | `errorApiResponse(res, error)`, or throw it |
+
+### Behaviour that changed without an error
+
+These compile and run, but behave differently. Check each one.
+
+| 0.x | 1.0 | What to do |
+| --- | --- | --- |
+| A route handler that returned nothing continued to the next matching route, usually ending in a 404 | It sends `204 No Content` | Return the value to send. Middleware mounted with `app.use()` or `router.use()` still continues. Middleware placed in a route before its handler (`router.get('/me', authenticate, handler)`) must call `next()` |
+| Unexpected errors sent `serverError` with the stack | Only the `serverErrorMessage` is sent | Turn on `exposeServerError` while developing |
+| Errors could be sent with status 200 through `setErrorCodes` | Errors have their real status | Update clients that only read the body |
+| A thrown `ServerError` wasn't passed to the logger | Every 5xx goes to `onServerError` | Remove your own logging of `ServerError`s, or they're logged twice |
+| `.setAdditional()` replaced the fields of an earlier call | It adds to them | |
+| `.setErrors()` without `.setStatusCode()` sent 200 | It sends 400. An empty object, `setErrors({})`, counts as no field errors and still sends 200 | |
+| `.setErrorCode()` on a success response sent `errorCode` | `errorCode` is sent only from status 400, so it always means an error | |
+| Responses were sent with `res.send()` | They're sent with `res.json()`, and a 204 with `res.end()` | Give hand-written `res` fakes in unit tests `status`, `json` and `end`, or test with supertest |
+| Error responses kept the `Content-Type`, `Content-Disposition`, `ETag` and caching headers the handler set | Those are removed, and `Cache-Control` becomes `no-store`. Headers such as CORS and `Retry-After` are kept | |
+
+### What your clients receive
+
+Success bodies are unchanged, except that the fields always come in the same order: `data`, `message`, then your `setAdditional` fields. Error bodies gain fields:
+
+| 0.x | 1.0 |
+| --- | --- |
+| Validation errors had `errors` and `error` (the first field error), without `message` | They also have `message`, the same first field error, and `errorCode: "validation_failed"` |
+| Other errors with field errors sent their first field error as `error` | `error` is always the same as `message` |
+| `UnauthenticatedUserError` always sent `Unauthenticated` | Its message is sent |
+| Validation errors, unexpected 500s, body-parser errors and `ApiError`s without a `code` had no `errorCode` | Every error response has one: `validation_failed`, `server_error`, the class's default such as `not_found`, or one from the status text, such as `unprocessable_entity` for 422 |
+| The default 500 message was "Internal Server Error" | "Something went wrong. Please try again." Set `serverErrorMessage` to change it |
+
+A 1.0 error body:
+
+```json
+{
+  "message": "Email is required.",
+  "error": "Email is required.",
+  "errorCode": "validation_failed",
+  "errors": { "email": ["Email is required."] }
+}
+```
+
+### Code you can delete
+
+| 0.x workaround | 1.0 |
+| --- | --- |
+| A wrapper around `asyncValidatorHandler` that hides unexpected errors or maps database errors | `setResponseOptions({ mapError, onServerError })`. Unexpected errors are hidden by default |
+| Your own `NotFoundError`, `ForbiddenError`, `ConflictError`, `TooManyRequestsError` | Import them from `@qnx/errors` |
+| `schema.parse(req.body)` inside the handler | `asyncValidatorHandler({ body: schema }, async (req) => ...)`, which validates `body`, `query` and `params` and types `req` |
+| A route-not-found middleware | `app.use(notFoundHandler)` |
+| Your own error middleware for body-parser errors and `next(error)` | `app.use(apiErrorHandler)` |
+
+A 1.0 app:
+
+```ts
+import express from 'express'
+import { z } from 'zod'
+import { NotFoundError } from '@qnx/errors'
+import {
+    apiErrorHandler,
+    asyncValidatorHandler,
+    initializeApiResponse,
+    notFoundHandler,
+    setResponseOptions
+} from '@qnx/response'
+
+setResponseOptions({
+    exposeServerError: process.env.NODE_ENV === 'development',
+    onServerError: (error) => console.error(error)
+})
+
+const users = new Map<number, { id: number; email: string }>()
+const app = express()
+app.use(express.json())
+
+app.get(
+    '/users/:id',
+    asyncValidatorHandler({ params: z.object({ id: z.coerce.number().int() }) }, async (req) => {
+        const user = users.get(req.params.id)
+        if (!user) throw new NotFoundError('User not found.')
+        return user
+    })
+)
+
+app.post(
+    '/users',
+    asyncValidatorHandler({ body: z.object({ email: z.email() }) }, async (req) => {
+        const user = { id: users.size + 1, email: req.body.email }
+        users.set(user.id, user)
+        return initializeApiResponse().setStatusCode(201).setData(user).setMessage('User created.')
+    })
+)
+
+app.use(notFoundHandler)
+app.use(apiErrorHandler)
+```
+
+## @qnx/client
+
+The classes and types keep their names, and the package still only reads a response body you already have. It doesn't fetch.
+
+| 0.x | 1.0 |
+| --- | --- |
+| `getErrors()` returned `undefined` when there were none | It returns `{}` |
+| `ApiSuccessResponse.getMessage()` was typed `string` | `string \| undefined`, as the server may leave it out |
+| `ApiErrorResponse.getError()` was typed `string` | `string \| undefined` |
+| `ApiErrorResponseValue` needed `errors` and `error` | It needs `errorCode`, which `@qnx/response` 1.0 always sends |
+| `T` defaulted to `any` | `unknown`: pass the type, as in `new ApiSuccessResponse<User>(body)` |
+| `serverError: any` | `{ name?: string; message?: string; stack?: string }` |
+| The IIFE build for `<script>` tags | Removed. Load the ESM build from a CDN |
+
+## @qnx/pino (new)
+
+A pino logger for Express that writes one entry per request and logs unexpected errors with their request. With `@qnx/response`, it replaces 0.x's `setCallback({ logger })`:
+
+```ts
+import express from 'express'
+import { createLogger, logServerError, requestLogger } from '@qnx/pino'
+import { setResponseOptions } from '@qnx/response'
+
+export const logger = createLogger()
+setResponseOptions({ onServerError: logServerError })
+
+const app = express()
+app.use(requestLogger(logger))
+```
+
+Install it with `npm install @qnx/pino pino`. See [its README](packages/pino/README.md) for request context and redaction.
+
+## Upgrade checklist
+
+1. Install `@qnx/response` and `@qnx/errors` 1.0 together, on Node.js 18 or later.
+2. Fix what TypeScript reports, using the "Code that no longer works" tables.
+3. Find route handlers that return nothing, and middleware placed in a route before its handler, and check them against the 204 change.
+4. Replace `setCallback` with `setResponseOptions({ onServerError })`, or with `@qnx/pino`'s `logServerError`.
+5. Check clients that read `error`, `errorCode` or the status of error responses, and clients that relied on errors sent with status 200.
+6. Upgrade `@qnx/client` in the frontend, and handle `getErrors()` returning `{}` and the optional `getMessage()`.
+7. Delete the workarounds 1.0 replaces.

@@ -2,6 +2,10 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import type { McpServerConfig } from '../server'
 import { readOnlyTool, textResult } from './shared'
+// The repo's BREAKING_CHANGES.md, bundled at build time, so the guide and the file never differ.
+// It is a document at the repo root, not another project's code, which this rule guards.
+// eslint-disable-next-line @nx/enforce-module-boundaries
+import breakingChanges from '../../../../../BREAKING_CHANGES.md?raw'
 
 export interface Guide {
     packages: (keyof McpServerConfig)[]
@@ -218,6 +222,14 @@ What the happy-path docs don't show. Each item is a real behaviour of the packag
 ## \`@qnx/log\`
 
 - [ ] **Use it for development and scripts.** It only writes to the console, so use \`@qnx/winston\` for lasting records.`
+    },
+    'upgrade-to-1.0': {
+        packages: ['response', 'errors', 'client'],
+        // Links to other files in the repo point to the packages' npm pages instead.
+        text: breakingChanges.replace(
+            /\]\(packages\/([a-z-]+)\/README\.md[^)]*\)/g,
+            '](https://www.npmjs.com/package/@qnx/$1)'
+        )
     }
 }
 
@@ -235,7 +247,7 @@ export function registerGuideTool(server: McpServer, config: McpServerConfig) {
         'get-guide',
         {
             ...readOnlyTool('End-to-end guides'),
-            description: 'Get an end-to-end guide that shows how the @qnx/* packages work together, with tested code. Use it when building a feature rather than looking up one function. crud-api: an API with validation and errors. server-and-client: a frontend reading those responses. auth-session: login, sessions and logout. production-checklist: what to check before shipping.',
+            description: 'Get an end-to-end guide that shows how the @qnx/* packages work together, with tested code. Use it when building a feature rather than looking up one function. crud-api: an API with validation and errors. server-and-client: a frontend reading those responses. auth-session: login, sessions and logout. production-checklist: what to check before shipping. upgrade-to-1.0: every breaking change from 0.x to 1.0 and how to upgrade.',
             inputSchema: {
                 topic: z.enum(topics as [string, ...string[]]).describe(topics.join(' | '))
             }

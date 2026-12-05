@@ -553,7 +553,7 @@ describe('get-package-info is accurate for every published package', () => {
 describe('guides compile under tsc --strict', () => {
     it('as a developer would paste them', async () => {
         const blocks: Record<string, string> = {}
-        for (const topic of ['crud-api', 'server-and-client', 'auth-session']) {
+        for (const topic of ['crud-api', 'server-and-client', 'auth-session', 'upgrade-to-1.0']) {
             const { text } = await callTool('get-guide', { topic })
             fencedBlocks(text).forEach((block, index) => {
                 blocks[`${topic}-${index}`] = `declare function checkCredentials(body: unknown): Promise<{ id: number }>\n${block}`
@@ -564,6 +564,18 @@ describe('guides compile under tsc --strict', () => {
         blocks.serverErrorSetup = fencedBlocks((await callTool('get-response-docs', { pattern: 'server-error' })).text, 'typescript')[0]
         expect(compileStrict(blocks, REPO_ROOT)).toEqual([])
     }, 120_000)
+})
+
+describe('upgrade-to-1.0 guide', () => {
+    it("is the repo's BREAKING_CHANGES.md, with links to the packages' npm pages", async () => {
+        const file = readFileSync(resolve(REPO_ROOT, 'BREAKING_CHANGES.md'), 'utf8')
+        const { text } = await callTool('get-guide', { topic: 'upgrade-to-1.0' })
+        expect(text).not.toMatch(/\]\(packages\//)
+        expect(text).toContain('](https://www.npmjs.com/package/@qnx/winston)')
+        expect(text.replace(/\]\(https:\/\/www\.npmjs\.com\/package\/@qnx\/[a-z-]+\)/g, '')).toBe(
+            file.replace(/\]\(packages\/[a-z-]+\/README\.md[^)]*\)/g, '')
+        )
+    })
 })
 
 describe('@qnx/log docs', () => {

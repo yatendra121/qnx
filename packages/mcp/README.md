@@ -29,7 +29,7 @@ https://qnx-mcp-server.vercel.app/mcp
 | `diagnose-error` | You have an error message, stack trace or surprising response. Says so when it doesn't recognise the error, rather than guessing |
 | `search-docs` | You have a question. Searches docs, guides and known errors |
 | `review-code` | You have code. Checks it for known mistakes. It uses pattern matching, so check its findings against your code |
-| `get-guide` | You are building a feature. Covers `crud-api`, `server-and-client`, `auth-session` and `production-checklist` |
+| `get-guide` | You are building a feature. Covers `crud-api`, `server-and-client`, `auth-session`, `production-checklist` and `upgrade-to-1.0` |
 | `get-package-info` | You are choosing or installing a package: what exists, install commands, and every public export |
 | `list-mcp-tools` | You want the tools on this endpoint, grouped by task and package |
 
