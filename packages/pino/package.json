@@ -2,7 +2,7 @@
   "name": "@qnx/pino",
   "description": "A ready-to-use pino logger for Express: production defaults, redaction, request context and one entry per request, with errors from @qnx/response",
   "author": "Yatendra Kushwaha <https://github.com/yatendra121>",
-  "version": "1.0.0-beta.0",
+  "version": "1.0.0-beta.1",
   "license": "MIT",
   "funding": "https://github.com/sponsors/yatendra121",
   "homepage": "https://github.com/yatendra121/qnx/tree/main/packages/pino",

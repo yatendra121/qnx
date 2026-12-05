@@ -2,7 +2,7 @@
   "name": "@qnx/client",
   "description": "Typed access to the data, message, error code and field errors of @qnx/response API bodies",
   "author": "Yatendra Kushwaha <https://github.com/yatendra121>",
-  "version": "1.0.0-beta.0",
+  "version": "1.0.0-beta.1",
   "license": "MIT",
   "funding": "https://github.com/sponsors/yatendra121",
   "homepage": "https://github.com/yatendra121/qnx/tree/main/packages/client",

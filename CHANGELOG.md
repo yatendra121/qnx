@@ -1,3 +1,13 @@
+## 1.0.0-beta.1 (2026-12-05)
+
+### 🩹 Fixes
+
+- Add BREAKING_CHANGES.md, a guide to every change from 0.8.19 to 1.0, and serve it from the MCP server as the get-guide topic upgrade-to-1.0 ([03f2165](https://github.com/yatendra121/qnx/commit/03f2165))
+
+### ❤️ Thank You
+
+- yatendra121
+
 ## 1.0.0-beta.0 (2026-12-05)
 
 ### ⚠️  Breaking Changes
