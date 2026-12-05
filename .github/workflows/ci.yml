@@ -53,6 +53,11 @@ jobs:
       - name: Unit Test
         run: pnpm affected:test
 
+      # Builds the affected packages, then tests the published files: ESM and CJS through
+      # package.json exports, Express 4 and 5, and the type declarations.
+      - name: Package Test
+        run: pnpm affected:test-package
+
       - name: App Test
         run: pnpm app:test
 

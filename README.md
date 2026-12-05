@@ -18,7 +18,7 @@ Welcome to the @qnx monorepository! This collection of libraries is designed to 
 
 ### @qnx/client
 
-[@qnx/client](https://github.com/yatendra121/qnx/blob/main/packages/client/README.md) is collect responses from @qnx/response on the client side with fully typed, ensuring a seamless and type-safe integration without the need to memorize API data.
+[@qnx/client](https://github.com/yatendra121/qnx/blob/main/packages/client/README.md) gives typed access to the data, message, error code and field errors of the bodies @qnx/response sends, with any HTTP library.
 
 **HTTP:** `https://qnx-mcp-server.vercel.app/mcp/client` &nbsp;|&nbsp; **stdio:** `npx @qnx/mcp client`
 

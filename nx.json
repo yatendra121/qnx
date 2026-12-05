@@ -77,7 +77,10 @@
     }
   ],
   "release": {
-    "versionPlans": true
+    "versionPlans": true,
+    "version": {
+      "adjustSemverBumpsForZeroMajorVersion": false
+    }
   },
   "defaultBase": "main",
   "analytics": true,

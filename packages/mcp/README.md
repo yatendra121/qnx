@@ -54,8 +54,8 @@ https://qnx-mcp-server.vercel.app/mcp
 
 | Tool | Type | Purpose |
 | ---- | ---- | ------- |
-| `get-client-docs` | docs | Detecting failures reliably, response classes, TypeScript types, and usage patterns |
-| `build-client-response` | build | See what each getter returns for your values |
+| `get-client-docs` | docs | Typed access to success and error bodies with fetch, axios, Angular or ofetch, types and upgrading |
+| `build-client-response` | build | See what the @qnx/client getters return for a body |
 
 **`@qnx/crypto`**
 
@@ -64,12 +64,12 @@ https://qnx-mcp-server.vercel.app/mcp
 | `get-crypto-docs` | docs | Key setup, JWT, JWE, auth tokens, key helpers, algorithms, and troubleshooting |
 | `build-crypto-snippet` | build | Generate a snippet for jwt-sign, jwt-verify, jwe-encrypt, jwe-decrypt, auth-token-generate, auth-token-decrypt. Combinations that would throw at runtime are rejected |
 
-**`@qnx/winston`** (file logger)
+**`@qnx/winston`** (logger)
 
 | Tool | Type | Purpose |
 | ---- | ---- | ------- |
-| `get-file-logger-docs` | docs | Usage, levels, logging errors, file output format, configuration, and patterns |
-| `build-file-log-entry` | build | Preview the JSON a logger call writes to the file |
+| `get-file-logger-docs` | docs | Usage, request logging, levels, output format, logging errors, configuration, and patterns |
+| `build-file-log-entry` | build | Preview the JSON line a logger call writes |
 
 **`@qnx/log`** (console logger)
 

@@ -2,356 +2,142 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { readOnlyTool, textResult } from './shared'
 
-const topics = ['install', 'handling-responses', 'classes', 'api-response', 'success-response', 'error-response', 'types', 'patterns', 'all'] as const
+const topics = ['install', 'handling-responses', 'other-libraries', 'errors', 'types', 'upgrading', 'all'] as const
 
-export const clientDocs: Record<Exclude<typeof topics[number], 'all'>, string> = {
+export const clientDocs: Record<Exclude<(typeof topics)[number], 'all'>, string> = {
     install: `## Install
 
 \`\`\`bash
 npm install @qnx/client
 \`\`\`
 
-It has no dependencies and runs in browsers and Node.js.`,
+It has no dependencies and runs in browsers and Node.js. It gives typed access to a body you already have: \`ApiSuccessResponse\`, \`ApiErrorResponse\` and \`ApiResponse\`, plus the body types. It doesn't make requests: use fetch, axios or any other library.`,
 
     'handling-responses': `## Handling Real Responses
 
-**Check \`response.ok\` or the status to detect failure.** The response classes only read fields, and no single field is present on every failure or every success.
+Decide success from the status, then read the body with the class for it. \`instanceof\` tells the two apart:
 
-What \`@qnx/response\` really sends, and what each common check concludes:
-
-| Response | Body | \`if (res.getError())\` | \`if (!raw.data)\` | \`response.ok\` |
-| --- | --- | --- | --- | --- |
-| 200 with data | \`{ data }\` | Success ✅ | Success ✅ | ✅ |
-| 200 message only, such as a delete | \`{ message }\` | Success ✅ | **Error ❌** | ✅ |
-| 400 validation | \`{ errors, error }\` | Error ✅ | Error ✅ | ✅ |
-| 401 unauthenticated | \`{ errorCode, message }\` | **Success ❌** | Error ✅ | ✅ |
-| 409 \`ApiError\` | \`{ message }\` | **Success ❌** | Error ✅ | ✅ |
-| 500 \`ServerError\` | \`{ message }\` | **Success ❌** | Error ✅ | ✅ |
-| 500 unexpected | \`{ serverError }\` | **Success ❌** | Error ✅ | ✅ |
-| 404 from a handler that returned nothing | HTML, not JSON | \`response.json()\` throws | \`response.json()\` throws | ✅ |
-
-**A helper that handles all of them**
 \`\`\`ts
-import { ApiResponse } from '@qnx/client'
-import type { ApiResponseValue } from '@qnx/client'
+import { ApiErrorResponse, ApiSuccessResponse } from '@qnx/client'
 
 async function apiRequest<T>(path: string, init?: RequestInit) {
-  const response = await fetch(path, {
+  const res = await fetch(path, {
     ...init,
     // Without this, express.json() leaves req.body empty and validation fails
     headers: { 'Content-Type': 'application/json', ...init?.headers }
   })
-  // A route that returned nothing responds with an HTML 404
-  const raw: ApiResponseValue<T> = await response.json().catch(() => ({}))
-  const res = new ApiResponse<T>(raw)
+  // A 204 has no body
+  const body = res.status === 204 ? {} : await res.json()
+  return res.ok ? new ApiSuccessResponse<T>(body) : new ApiErrorResponse(body)
+}
 
-  if (response.ok) {
-    return { ok: true as const, data: res.getData(), message: res.getMessage() }
+async function loadUser(id: number) {
+  const result = await apiRequest<{ id: number; name: string }>(\`/api/users/\${id}\`)
+  if (result instanceof ApiErrorResponse) {
+    console.error(result.getErrorCode(), result.getError())
+    return undefined
   }
-  return {
-    ok: false as const,
-    status: response.status,
-    // error on validation responses, message on 401, ApiError and ServerError
-    message: res.getError() ?? res.getMessage() ?? 'Something went wrong.',
-    fieldErrors: res.getErrors(),
-    errorCode: res.getErrorCode()
+  return result.getData()
+}
+\`\`\`
+
+\`fetch\` rejects when there's no connection, and \`res.json()\` throws for a body that isn't JSON, such as a proxy's HTML error page. Catch those where you call \`apiRequest\`.
+
+What \`@qnx/response\` 1.0 really sends, and what you get:
+
+| Server | Response | Read with |
+| --- | --- | --- |
+| \`return user\` | 200 \`{ data }\` | \`getData()\`: user, \`getMessage()\`: undefined |
+| \`.setData(user).setMessage('Created.').setStatusCode(201)\` | 201 \`{ data, message }\` | \`getData()\`, \`getMessage()\`: 'Created.' |
+| Message only, such as a delete | 200 \`{ message }\` | \`getData()\`: undefined, \`getMessage()\` |
+| Returns nothing | 204, no body | Nothing to read |
+| \`ValidationError\` or a failed request schema | 400 \`{ message, error, errorCode, errors }\` | \`getErrorCode()\`: 'validation_failed', \`getErrors()\` per field |
+| \`UnauthenticatedUserError\` | 401 | \`getErrorCode()\`: 'unauthenticated' |
+| \`NotFoundError\` or \`notFoundHandler\` | 404 | \`getErrorCode()\`: 'not_found' |
+| \`ApiError\` with \`code\` | any 4xx/5xx | \`getErrorCode()\`: that code |
+| An unexpected \`Error\` | 500 with \`serverErrorMessage\` | \`getErrorCode()\`: 'server_error', \`getError()\`: the safe message |
+
+\`getError()\` is safe to show. \`serverError\`, sent only with \`exposeServerError\`, is for debugging: never show it.`,
+
+    'other-libraries': `## axios, Angular, ofetch
+
+These libraries parse the body and throw for an error status. Pass the body to the class:
+
+\`\`\`ts
+import axios from 'axios'
+import { ApiErrorResponse, ApiSuccessResponse } from '@qnx/client'
+
+async function createUser(input: { email: string; name: string }) {
+  try {
+    const { data: body } = await axios.post('/api/users', input)
+    return new ApiSuccessResponse<{ id: number }>(body).getData()
+  } catch (thrown) {
+    // No response, such as a network error: nothing to read
+    if (!axios.isAxiosError(thrown) || !thrown.response) throw thrown
+    const error = new ApiErrorResponse(thrown.response.data)
+    if (error.getErrorCode() === 'validation_failed') return error.getErrors()
+    throw thrown
   }
 }
 \`\`\`
 
-**With axios**, a non-2xx status rejects the promise, so read the body from \`err.response.data\` in a catch block.
+The error body is in Angular's \`HttpErrorResponse.error\` and in ofetch's \`FetchError.data\` (Nuxt's \`$fetch\`).`,
 
-**\`serverError\`** has no getter, and it holds a stack trace. Read \`raw.serverError\` only to debug, and never show it to users.`,
+    errors: `## \`ApiErrorResponse\`
 
-    classes: `## Classes Overview
+| Method | Returns |
+| --- | --- |
+| \`getError()\` | The message, safe to show, or undefined |
+| \`getErrorCode()\` | The \`errorCode\`, such as \`'validation_failed'\`, \`'not_found'\` or \`'server_error'\` |
+| \`getErrors()\` | Field errors, \`{ email: ['Email is taken.'] }\`. Always an object: \`{}\` when there are none |
 
-\`@qnx/client\` exports three response wrapper classes. Choose based on what the response contains:
-
-| Class | Use when | Required fields |
-| --- | --- | --- |
-| \`ApiResponse<T>\` | You don't know if the response is success or error | None — all fields optional |
-| \`ApiSuccessResponse<T>\` | You are certain the response is a success | \`data\` + \`message\` |
-| \`ApiErrorResponse\` | You are certain the response is an error | \`error\` + \`errors\` |
-
-**Import**
-\`\`\`ts
-import { ApiResponse, ApiSuccessResponse, ApiErrorResponse } from '@qnx/client'
-\`\`\`
-
-> Use \`ApiResponse\` when wrapping a raw fetch/axios response before checking its shape.
-> Use \`ApiSuccessResponse\` / \`ApiErrorResponse\` only after you have confirmed the response type with \`response.ok\`. See handling-responses.
-> None of them validate their input. The required fields are compile-time types only.`,
-
-    'api-response': `## \`ApiResponse<T>\`
-
-General-purpose wrapper for any API response. All fields are optional — safe to use before knowing if the response succeeded or failed.
-
-**Constructor**
-\`\`\`ts
-new ApiResponse<T>(response?: ApiResponseValue<T>)
-\`\`\`
-
-**Methods**
-| Method | Returns | Description |
-| --- | --- | --- |
-| \`getData()\` | \`T | undefined\` | The response payload |
-| \`getMessage()\` | \`string | undefined\` | Human-readable success message |
-| \`getError()\` | \`string | undefined\` | Top-level error message |
-| \`getErrors()\` | \`Record<string, string[]> | undefined\` | Field-level validation errors |
-| \`getErrorCode()\` | \`string | undefined\` | Machine-readable error code |
-
-**Example**
-\`\`\`ts
-import { ApiResponse } from '@qnx/client'
-
-const res = new ApiResponse({
-  data: { id: 1, name: 'Item' },
-  message: 'Fetched successfully.',
-  error: undefined,
-  errors: undefined,
-  errorCode: undefined
-})
-
-res.getData()      // { id: 1, name: 'Item' }
-res.getMessage()   // 'Fetched successfully.'
-res.getError()     // undefined
-res.getErrors()    // undefined
-res.getErrorCode() // undefined
-\`\`\`
-
-**Error case**
-\`\`\`ts
-const res = new ApiResponse({
-  error: 'Validation failed',
-  errors: {
-    email: ['Email is required'],
-    name: ['Name must be at least 2 characters']
-  },
-  errorCode: 'ERR_VALIDATION'
-})
-
-res.getData()      // undefined
-res.getError()     // 'Validation failed'
-res.getErrors()    // { email: ['Email is required'], name: ['Name must be...'] }
-res.getErrorCode() // 'ERR_VALIDATION'
-\`\`\``,
-
-    'success-response': `## \`ApiSuccessResponse<T>\`
-
-Wrapper for confirmed success responses. Both \`data\` and \`message\` are required.
-
-**Constructor**
-\`\`\`ts
-new ApiSuccessResponse<T>(response: ApiSuccessResponseValue<T>)
-// where ApiSuccessResponseValue<T> = { data: T, message: string }
-\`\`\`
-
-**Methods**
-| Method | Returns | Description |
-| --- | --- | --- |
-| \`getData()\` | \`T\` | The response payload |
-| \`getMessage()\` | \`string\` | The success message |
-
-> Both are typed as non-optional, but nothing checks that at runtime. A raw return value from a handler responds \`{ data }\` with no message, so \`getMessage()\` returns \`undefined\`, and a message-only response makes \`getData()\` return \`undefined\`.
-
-**Example**
-\`\`\`ts
-import { ApiSuccessResponse } from '@qnx/client'
-
-const res = new ApiSuccessResponse({
-  data: { id: 1, name: 'Item' },
-  message: 'Item created successfully.'
-})
-
-res.getData()    // { id: 1, name: 'Item' }
-res.getMessage() // 'Item created successfully.'
-\`\`\`
-
-> **Important:** Only use \`ApiSuccessResponse\` after confirming the response succeeded with \`response.ok\`. If \`data\` or \`message\` may be absent, use \`ApiResponse\` instead.`,
-
-    'error-response': `## \`ApiErrorResponse\`
-
-Wrapper for validation error responses, the only ones with both \`error\` and \`errors\`. On a real 401, 409 or 500, \`getError()\` and \`getErrors()\` return \`undefined\` and this class has no \`getMessage()\`, so use \`ApiResponse\` for those.
-
-**Constructor**
-\`\`\`ts
-new ApiErrorResponse(response: ApiErrorResponseValue)
-// where ApiErrorResponseValue = { error: string, errors: Record<string, string[]>, errorCode?: string }
-\`\`\`
-
-**Methods**
-| Method | Returns | Description |
-| --- | --- | --- |
-| \`getError()\` | \`string\` | Top-level error message. Typed as a string, but \`undefined\` if the response has none |
-| \`getErrors()\` | \`Record<string, string[]> | undefined\` | Field-level validation errors |
-| \`getErrorCode()\` | \`string | undefined\` | Machine-readable error code |
-
-**Example**
+**Form field errors**
 \`\`\`ts
 import { ApiErrorResponse } from '@qnx/client'
 
-const res = new ApiErrorResponse({
-  error: 'Validation failed',
-  errors: {
-    email: ['Email is required', 'Email format is invalid'],
-    password: ['Password must be at least 8 characters']
-  },
-  errorCode: 'ERR_VALIDATION'
-})
+declare const body: { errorCode: string }
+declare function setErrors(errors: Record<string, string[]>): void
 
-res.getError()     // 'Validation failed'
-res.getErrors()    // { email: [...], password: [...] }
-res.getErrorCode() // 'ERR_VALIDATION'
+const error = new ApiErrorResponse(body)
+if (error.getErrorCode() === 'validation_failed') setErrors(error.getErrors())
+const emailMessage = error.getErrors().email?.[0]
 \`\`\`
 
-**Without errorCode**
-\`\`\`ts
-const res = new ApiErrorResponse({
-  error: 'Something went wrong',
-  errors: {}
-})
-
-res.getErrorCode() // undefined
-\`\`\``,
+\`ApiResponse\` has the same getters plus \`getData()\` and \`getMessage()\`, for a body that may be either. An error body always has an \`errorCode\`, and a success never does.`,
 
     types: `## TypeScript Types
 
-### \`ApiResponseValue<T>\`
-Full API response shape. All fields optional.
+The bodies \`@qnx/response\` sends. A type test keeps them in line with the server's types.
 
 \`\`\`ts
+import { ApiResponse } from '@qnx/client'
 import type { ApiResponseValue } from '@qnx/client'
 
-interface ApiResponseValue<T = any> {
-  readonly data?: T
-  readonly errorCode?: string
-  readonly error?: string
-  readonly errors?: Record<string, string[]>
-  readonly message?: string
-  readonly serverError?: any
-}
+type User = { id: number }
+declare const body: ApiResponseValue<User>
+const user = new ApiResponse(body).getData() // User | undefined
 \`\`\`
 
-\`serverError\` has no getter on the classes. Read it from the raw response, and only to debug.
+| Type | Description |
+| --- | --- |
+| \`ApiResponseValue<T>\` | Any body: \`data\`, \`message\`, \`error\`, \`errorCode\`, \`errors\`, \`serverError\`, all optional, plus \`setAdditional\` fields |
+| \`ApiSuccessResponseValue<T>\` | \`{ data?, message? }\` plus \`setAdditional\` fields |
+| \`ApiErrorResponseValue\` | \`{ errorCode, message?, error?, errors?, serverError? }\` |
+| \`ApiResponseErrors\` | \`Record<string, string[]>\` |`,
 
-\`ApiErrors\`, \`ApiErrorCode\`, \`ApiMessage\`, \`ApiError\` (a string alias, not the error class) and the \`ApiResponseInterface\`, \`ApiSuccessResponseInterface\` and \`ApiErrorResponseInterface\` types can also be imported from the package.
+    upgrading: `## Upgrading from 0.x
 
-### \`ApiSuccessResponseValue<T>\`
-Strict success shape. Both \`data\` and \`message\` are required.
+The classes and types keep their names. What changed:
 
-\`\`\`ts
-import type { ApiSuccessResponseValue } from '@qnx/client'
-
-// Equivalent to: { data: T, message: string }
-type ApiSuccessResponseValue<T> = Pick<Required<ApiResponseValue<T>>, 'data' | 'message'>
-\`\`\`
-
-### \`ApiErrorResponseValue\`
-Strict error shape. \`error\` and \`errors\` are required; \`errorCode\` optional.
-
-\`\`\`ts
-import type { ApiErrorResponseValue } from '@qnx/client'
-
-// Equivalent to: { error: string, errors: Record<string, string[]>, errorCode?: string }
-type ApiErrorResponseValue = Pick<Required<ApiResponseValue>, 'errors' | 'error'>
-    & Pick<ApiResponseValue, 'errorCode'>
-\`\`\`
-
-### Summary
-
-| Type | \`data\` | \`message\` | \`error\` | \`errors\` | \`errorCode\` |
-| --- | --- | --- | --- | --- | --- |
-| \`ApiResponseValue<T>\` | optional | optional | optional | optional | optional |
-| \`ApiSuccessResponseValue<T>\` | **required** | **required** | — | — | — |
-| \`ApiErrorResponseValue\` | — | — | **required** | **required** | optional |`,
-
-    patterns: `## Common Patterns
-
-### Wrapping a fetch response
-\`\`\`ts
-import { ApiResponse } from '@qnx/client'
-
-const response = await fetch('/api/users/1')
-const res = new ApiResponse(await response.json())
-
-// getError() alone isn't enough: it's undefined on 401, 409 and 500 responses
-if (!response.ok) {
-  console.error(res.getError() ?? res.getMessage())
-  console.error(res.getErrors()) // field-level detail if available
-} else {
-  console.log(res.getData())
-  console.log(res.getMessage())
-}
-\`\`\`
-
-### Wrapping an axios response
-\`\`\`ts
-import { ApiResponse } from '@qnx/client'
-import axios from 'axios'
-
-try {
-  const { data } = await axios.get('/api/users/1')
-  const res = new ApiResponse(data)
-  console.log(res.getData())
-} catch (err) {
-  // axios rejects on a non-2xx status
-  const res = new ApiResponse(axios.isAxiosError(err) ? err.response?.data : undefined)
-  console.error(res.getError() ?? res.getMessage())
-}
-\`\`\`
-
-### Using typed success response
-\`\`\`ts
-import { ApiSuccessResponse } from '@qnx/client'
-
-type User = { id: number; name: string }
-
-async function createUser(payload: unknown) {
-  const response = await fetch('/api/users', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload)
-  })
-  if (!response.ok) throw new Error(\`Request failed: \${response.status}\`)
-
-  const res = new ApiSuccessResponse<User>(await response.json())
-  return res.getData()  // typed as User
-}
-\`\`\`
-
-### Handling validation errors
-\`\`\`ts
-import { ApiErrorResponse } from '@qnx/client'
-
-const response = await fetch('/api/users', {
-  method: 'POST',
-  headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify(payload)
-})
-
-if (response.status === 400) {
-  const err = new ApiErrorResponse(await response.json())
-  const fieldErrors = err.getErrors()
-
-  if (fieldErrors?.email) {
-    showFieldError('email', fieldErrors.email[0])
-  }
-}
-\`\`\`
-
-### Typing response fields
-\`\`\`ts
-import type { ApiResponseValue, ApiSuccessResponseValue, ApiErrorResponseValue } from '@qnx/client'
-
-// Use as function parameter/return types
-function handleSuccess(res: ApiSuccessResponseValue<User>) {
-  return res.data // typed as User
-}
-
-function handleError(res: ApiErrorResponseValue) {
-  return res.errors // typed as Record<string, string[]>
-}
-\`\`\``
+| 0.x | 1.0 |
+| --- | --- |
+| \`getErrors()\` is undefined without field errors | It returns \`{}\` |
+| \`ApiSuccessResponse.getMessage()\` and \`ApiErrorResponse.getError()\` typed \`string\` | \`string \\| undefined\` |
+| \`ApiErrorResponseValue\` needs \`errors\` and \`error\` | It needs \`errorCode\`, which every 1.0 error body has |
+| \`T\` defaults to \`any\` | \`unknown\`: pass the type, as in \`new ApiResponse<User>(body)\` |
+| \`serverError: any\` | Typed \`{ name?, message?, stack? }\` |
+| \`if (res.getError())\` to detect a failure | Check \`res.ok\` or \`getErrorCode()\`: an error sent without a message has no \`error\` |
+| The IIFE build | Removed: load the ESM build from a CDN |`
 }
 
 export function registerClientDocsTool(server: McpServer) {
@@ -359,10 +145,10 @@ export function registerClientDocsTool(server: McpServer) {
         'get-client-docs',
         {
             ...readOnlyTool('@qnx/client docs'),
-            description: 'Get documentation for @qnx/client — TypeScript classes for consuming @qnx/response-shaped API responses. Gives type-safe access to data, messages, and field errors on the client side via ApiResponse, ApiSuccessResponse, and ApiErrorResponse. Read handling-responses first: it shows how to detect failures reliably. Pass "all" for the full reference.',
+            description: 'Get documentation for @qnx/client, which gives typed access to @qnx/response API bodies in a frontend: ApiSuccessResponse (getData, getMessage), ApiErrorResponse (getError, getErrorCode, getErrors) and ApiResponse (all of them), with any HTTP library. Read handling-responses first. Pass "all" for the full reference.',
             inputSchema: {
                 topic: z.enum(topics).describe(
-                    'install | handling-responses | classes | api-response | success-response | error-response | types | patterns | all'
+                    'install | handling-responses | other-libraries | errors | types | upgrading | all'
                 )
             }
         },

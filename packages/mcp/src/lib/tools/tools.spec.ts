@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
-import { errorCodes } from '@qnx/errors'
+import { ValidationError } from '@qnx/errors'
 import packageJson from '../../../package.json'
 import { createMcpServer } from '../server'
 
@@ -58,19 +58,19 @@ describe('tool output accuracy', () => {
         ],
         [
             'build-client-response',
-            { responseClass: 'ApiSuccessResponse', data: {}, message: `user's` },
-            `message: 'user\\'s'`
+            { status: 200, body: { message: `user's` } },
+            `{"message":"user's"}`
         ]
     ])('%s escapes an apostrophe in generated code', async (name, args, expected) => {
         const { snippet } = JSON.parse(await call(name, args))
         expect(snippet).toContain(expected)
     })
 
-    it('get-error-class-docs states the real default validation code', async () => {
+    it('get-error-class-docs states the real validation status', async () => {
         const text = await call('get-error-class-docs', { errorClass: 'all' })
-        expect(errorCodes.VALIDATION_ERROR_CODE).toBe(400)
-        expect(text).toContain('(default: `400`)')
-        expect(text).not.toContain('(default: `422`)')
+        expect(new ValidationError('x', { errors: { a: ['b'] } }).status).toBe(400)
+        expect(text).toContain('**Status:** `400`')
+        expect(text).toContain('Status codes are fixed')
         expect(text).not.toContain('not exported')
     })
 

@@ -1,6 +1,6 @@
 # @qnx/errors
 
-`@qnx/errors` provides a set of custom error classes to help you simplify and standardize error handling in your JavaScript/TypeScript applications.
+`@qnx/errors` gives you an error class for each common HTTP failure (400, 401, 403, 404, 409, 429, 500), each with a status, field errors and a code a client can rely on.
 
 > 🤖 MCP Server: `https://qnx-mcp-server.vercel.app/mcp/errors`
 
@@ -10,18 +10,21 @@
 
 - [Features](#-features)
 - [Installation](#-installation)
+- [Quick start](#-quick-start)
 - [Usage](#-usage)
   - [InvalidValueError](#invalidvalueerror)
   - [ValidationError](#validationerror)
-  - [ApiResponseErrorsValue](#apiresponseerrorsvalue)
+  - [BadRequestError](#badrequesterror)
   - [UnauthenticatedUserError](#unauthenticatedusererror)
+  - [ForbiddenError, NotFoundError, ConflictError, TooManyRequestsError](#forbiddenerror-notfounderror-conflicterror-toomanyrequestserror)
   - [ServerError](#servererror)
   - [ApiError](#apierror)
   - [Custom error classes](#custom-error-classes)
   - [Handling errors](#handling-errors)
   - [Using with @qnx/response](#using-with-qnxresponse)
-- [Customizing Error Codes](#-customizing-error-codes)
+  - [Using with plain Express](#using-with-plain-express)
 - [Error Class Reference](#-error-class-reference)
+- [Migrating from 0.x](#-migrating-from-0x)
 - [MCP Server](#-mcp-server)
 - [Contributing](#-contributing)
 - [License](#-license)
@@ -31,8 +34,8 @@
 | Feature | Description |
 | ------- | ----------- |
 | 🎯 **Typed errors** | Each scenario has its own class — no guessing what went wrong |
-| 📦 **Consistent API** | Every class has the same `getCode()` and `getErrorResponse()` methods |
-| ⚙️ **Configurable codes** | Default HTTP status codes work out of the box, override them if needed |
+| 📦 **Consistent API** | Every constructor takes `(message, options)`, and every error has `status`, `errors` and `code` |
+| 🔗 **Keeps the cause** | Pass the original error as `cause` for your logs; it is never sent to clients |
 | 🔗 **Works with `@qnx/response`** | [Optional](#using-with-qnxresponse): it turns these errors into HTTP responses for you |
 
 ## 📦 Installation
@@ -47,151 +50,234 @@ yarn add @qnx/errors
 pnpm add @qnx/errors
 ```
 
-The package has no dependencies.
+The package has no dependencies. It works with ESM (`import { NotFoundError } from '@qnx/errors'`) and CommonJS (`require('@qnx/errors')`) on Node.js 18 or later, with type declarations for each. Neither build has a default export, so use named imports.
+
+---
+
+## 🚀 Quick start
+
+Throw an error where you find the problem, usually in a service or route. The error carries everything a response needs: the status, a message the client can show, a `code` to switch on, and field errors.
+
+```ts
+import { ConflictError, NotFoundError } from '@qnx/errors'
+
+export async function createUser(input: { name: string; email: string }) {
+  if (await db.users.exists({ email: input.email })) {
+    throw new ConflictError('This email is already registered.', {
+      errors: { email: 'This email is already registered.' }
+    })
+  }
+  return db.users.insert(input)
+}
+
+export async function getUser(id: number) {
+  const user = await db.users.find(id)
+  if (!user) throw new NotFoundError('User not found.')
+  return user
+}
+```
+
+Then turn the errors into responses in one place:
+
+- With [`@qnx/response`](#using-with-qnxresponse), routes need no try/catch, and every error response has the same shape.
+- [With plain Express](#using-with-plain-express), write one error handler that reads `status`, `message`, `code` and `errors`.
 
 ---
 
 ## 💡 Usage
 
+Every constructor takes the message first and an options object second. Every class accepts the same options, `{ errors?, code?, cause? }`, and every error has the same three properties.
+
+Field errors take one message or a list per field, and are always read back as lists: `{ errors: { email: 'Taken.' } }` gives `error.errors` `{ email: ['Taken.'] }`.
+
+| Property | Type | Description |
+| -------- | ---- | ----------- |
+| `status` | `number` | The HTTP status |
+| `errors` | `ApiResponseErrors \| undefined` | Field errors, such as `{ email: ['Email is required.'] }` |
+| `code` | `string \| undefined` | A machine-readable code for clients, sent as `errorCode` by `@qnx/response` |
+
 ### `InvalidValueError`
 
-Use when a single field is invalid. Pass the field name as `key`, and the message becomes that field's error.
+Use when a single field is invalid, for a check a schema can't do, such as a password compared with the database. Pass the field name as `key`, and the message becomes that field's error.
 
 ```ts
 import { InvalidValueError } from '@qnx/errors'
 
-const error = new InvalidValueError('User not found.', { key: 'id' })
+if (!(await users.checkPassword(userId, currentPassword))) {
+  throw new InvalidValueError('Current password is incorrect.', { key: 'currentPassword' })
+}
 
-error.getCode()          // 400
-error.getErrorResponse() // { errors: { id: ['User not found.'] } }
+const error = new InvalidValueError('Current password is incorrect.', { key: 'currentPassword' })
+error.status // 400
+error.code   // 'validation_failed'
+error.errors // { currentPassword: ['Current password is incorrect.'] }
 ```
 
 ---
 
 ### `ValidationError`
 
-Use when multiple fields fail validation. Build the `errors` object and pass it as `errRes`.
+Use when multiple fields fail validation. Pass the field errors as `errors`. To collect them one check at a time, push into a plain object:
 
 ```ts
 import { ValidationError } from '@qnx/errors'
 
-const error = new ValidationError('Validation failed', {
-  errRes: {
-    errors: {
-      email: ['Email is required.'],
-      password: ['Password must be at least 8 characters.']
-    }
+const error = new ValidationError('Check the highlighted fields.', {
+  errors: {
+    email: 'Email is required.',
+    password: ['Use at least 8 characters.', 'Include a number.']
   }
 })
 
-error.getCode()          // 400
-error.getErrorResponse() // { errors: { email: [...], password: [...] } }
+error.status // 400
+error.errors // { email: [...], password: [...] }
+```
+
+```ts
+import { ValidationError, type ApiResponseErrors } from '@qnx/errors'
+
+const errors: ApiResponseErrors = {}
+if (!email) (errors.email ??= []).push('Email is required.')
+if (password.length < 8) (errors.password ??= []).push('Use at least 8 characters.')
+if (!/\d/.test(password)) (errors.password ??= []).push('Include a number.')
+if (Object.keys(errors).length > 0) throw new ValidationError('Check the highlighted fields.', { errors })
 ```
 
 ---
 
-### `ApiResponseErrorsValue`
+### `BadRequestError`
 
-A helper that collects field errors one at a time, so you don't have to build the `errors` object by hand. It isn't an error class, so you create it, add to it, and pass the result to `ValidationError`.
-
-```ts
-import { ApiResponseErrorsValue, ValidationError } from '@qnx/errors'
-
-const errors = ApiResponseErrorsValue.getInstance()
-
-if (!email) errors.addError('email', 'Email is required.')
-if (password.length < 8) errors.addError('password', 'Must be at least 8 characters.')
-if (!/\d/.test(password)) errors.addError('password', 'Must contain a number.')
-
-if (errors.hasErrors()) {
-  throw new ValidationError('Validation failed', { errRes: errors.getErrorResponse() })
-}
-```
-
-If every check fails, `getErrorResponse()` returns:
+Use when the request is invalid in a way that isn't about one field, such as a body that can't be read. For field errors, use `InvalidValueError` or `ValidationError`.
 
 ```ts
-{
-  errors: {
-    email: ['Email is required.'],
-    password: ['Must be at least 8 characters.', 'Must contain a number.']
-  }
-}
+import { BadRequestError } from '@qnx/errors'
+
+throw new BadRequestError('The request body could not be read.')
+
+new BadRequestError().status  // 400
+new BadRequestError().code    // 'bad_request'
+new BadRequestError().message // 'The request is invalid.'
 ```
 
 ---
 
 ### `UnauthenticatedUserError`
 
-Use when a request is missing authentication or the token is invalid.
+Use when a request is missing authentication or the token is invalid. The message defaults to `'Unauthenticated'`, and `code` to `'unauthenticated'`.
 
 ```ts
 import { UnauthenticatedUserError } from '@qnx/errors'
 
-const error = new UnauthenticatedUserError('Authentication required.')
+const error = new UnauthenticatedUserError('Session expired.')
 
-error.getCode()          // 401
-error.getErrorResponse() // undefined
+error.status // 401
+error.code   // 'unauthenticated'
+
+new UnauthenticatedUserError().message // 'Unauthenticated'
+new UnauthenticatedUserError('Token expired.', { code: 'token_expired' }).code // 'token_expired'
 ```
+
+---
+
+### `ForbiddenError`, `NotFoundError`, `ConflictError`, `TooManyRequestsError`
+
+The common HTTP errors. Each has a default message and a `code`, so `new NotFoundError()` is enough:
+
+```ts
+import { ConflictError, ForbiddenError, NotFoundError, TooManyRequestsError } from '@qnx/errors'
+
+if (!user) throw new NotFoundError('User not found.')
+if (user.id === currentUser.id) throw new ForbiddenError('You cannot delete yourself.')
+throw new ConflictError('This email is already registered.', { errors: { email: 'This email is already registered.' } })
+throw new TooManyRequestsError()
+
+new NotFoundError().status // 404
+new NotFoundError().code   // 'not_found'
+```
+
+| Class | Status | Default message | `code` |
+| ----- | ------ | --------------- | ------ |
+| `ForbiddenError` | 403 | You do not have permission to do this. | `forbidden` |
+| `NotFoundError` | 404 | Resource not found. | `not_found` |
+| `ConflictError` | 409 | This conflicts with existing data. | `conflict` |
+| `TooManyRequestsError` | 429 | Too many requests. Please try again later. | `too_many_requests` |
+
+They take `(message?, { errors?, code?, cause? })`.
+
+Every built-in class sets a default `code`, so clients can always switch on `errorCode`: `BadRequestError` uses `bad_request`, `ValidationError` and `InvalidValueError` use `validation_failed`, `UnauthenticatedUserError` uses `unauthenticated`, and `ServerError` uses `server_error`.
 
 ---
 
 ### `ServerError`
 
-Use for failures that the user cannot fix, such as a database being down or a third-party API being unreachable.
+Use for failures that the user cannot fix, such as a third-party API being unreachable, with a message that is safe to show. The message defaults to `'Something went wrong. Please try again.'`, and `code` to `'server_error'`. `@qnx/response` still reports it to your `onServerError` logger, like any 500.
 
 ```ts
 import { ServerError } from '@qnx/errors'
 
-const error = new ServerError('Report generation failed.')
+const error = new ServerError('Report generation failed.', { cause: providerError })
 
-error.getCode()          // 500
-error.getErrorResponse() // undefined
+error.status // 500
+error.cause  // providerError, for your logs
 ```
 
 ---
 
 ### `ApiError`
 
-The base class. Use it when none of the above fit and you need a custom status code. The third argument is optional.
+The base class. Use it when none of the above fit and you need another status. `status` is required and must be an error status, an integer from 400 to 599; anything else throws a `RangeError` where you create the error, instead of failing later when the response is sent. `errors`, `code` and `cause` are optional.
 
 ```ts
 import { ApiError } from '@qnx/errors'
 
-const error = new ApiError('Payment declined.', 402, {
-  errRes: { errors: { card: ['Insufficient funds.'] } }
+const error = new ApiError('Payment declined.', {
+  status: 402,
+  errors: { card: ['Insufficient funds.'] }
 })
 
-error.getCode()          // 402
-error.getErrorResponse() // { errors: { card: ['Insufficient funds.'] } }
+error.status // 402
+error.errors // { card: ['Insufficient funds.'] }
 
-new ApiError('Conflict detected.', 409).getErrorResponse() // undefined
+new ApiError('This account is locked.', { status: 423, code: 'account_locked' }).code // 'account_locked'
 ```
 
 ---
 
 ### Custom error classes
 
-Extend `ApiError` to give a status code its own class. Set `name` yourself, otherwise it stays `'ApiError'`.
+For an error you throw in several places, extend `ApiError` once. Keep your classes in one file, and take `message` and `options` like the built-in classes, so callers can still change the message or pass `errors` and `cause`:
 
 ```ts
-import { ApiError } from '@qnx/errors'
+// src/errors.ts
+import { ApiError, type ApiErrorOptions } from '@qnx/errors'
 
-class NotFoundError extends ApiError {
-  constructor(message: string) {
-    super(message, 404)
-    this.name = 'NotFoundError'
+export class PaymentRequiredError extends ApiError {
+  constructor(message = 'Upgrade your plan to continue.', options: ApiErrorOptions = {}) {
+    super(message, { ...options, status: 402, code: options.code ?? 'payment_required' })
   }
 }
-
-new NotFoundError('User not found.').getCode() // 404
 ```
+
+```ts
+throw new PaymentRequiredError('Upgrade your plan to add more stores.')
+
+new PaymentRequiredError().status // 402
+new PaymentRequiredError().code   // 'payment_required'
+new PaymentRequiredError().name   // 'PaymentRequiredError'
+new PaymentRequiredError() instanceof ApiError // true
+```
+
+The class name becomes `name`, so you don't need to set it.
+
+A bundler that minifies class names changes this name too, so set `this.name` yourself if you need it in minified code.
 
 ---
 
 ### Handling errors
 
 The classes are ordinary `Error` subclasses, so you can check them with `instanceof`. Check the most specific class first, because they all extend `ApiError`.
+
+`instanceof` also matches an error created by another copy of this package, for example when an app loads both its ESM and CJS builds, so `@qnx/response` never mistakes your `NotFoundError` for an unexpected 500.
 
 ```ts
 import { ApiError, ValidationError } from '@qnx/errors'
@@ -200,9 +286,9 @@ try {
   await saveUser(input)
 } catch (err) {
   if (err instanceof ValidationError) {
-    console.error('Invalid fields:', err.getErrorResponse()?.errors)
+    console.error('Invalid fields:', err.errors)
   } else if (err instanceof ApiError) {
-    console.error(`Failed with ${err.getCode()}: ${err.message}`)
+    console.error(`Failed with ${err.status}: ${err.message}`)
   } else {
     throw err
   }
@@ -213,58 +299,100 @@ try {
 
 ### Using with `@qnx/response`
 
-Throw any of these errors inside `asyncValidatorHandler`, and [`@qnx/response`](https://github.com/yatendra121/qnx/tree/main/packages/response) sends the HTTP response for you. See [how thrown errors become responses](https://github.com/yatendra121/qnx/tree/main/packages/response#how-thrown-errors-become-responses) for the status and body of each class.
+[`@qnx/response`](https://github.com/yatendra121/qnx/tree/main/packages/response) sends these errors for you. Throw them inside `asyncValidatorHandler`, and register its two middlewares once:
 
 ```ts
-import { asyncValidatorHandler } from '@qnx/response'
-import { InvalidValueError } from '@qnx/errors'
+import express from 'express'
+import { apiErrorHandler, asyncValidatorHandler, notFoundHandler } from '@qnx/response'
+import { getUser } from './services/users'
 
-router.get('/users/:id', asyncValidatorHandler(async (req) => {
-  const user = await User.findById(req.params.id)
-  if (!user) throw new InvalidValueError('User not found.', { key: 'id' })
-  return user
+const app = express()
+app.use(express.json())
+
+app.get('/users/:id', asyncValidatorHandler(async (req) => {
+  return getUser(Number(req.params.id)) // NotFoundError → 404, no try/catch
 }))
+
+app.use(notFoundHandler)
+app.use(apiErrorHandler)
 ```
 
----
+```json
+{ "message": "User not found.", "error": "User not found.", "errorCode": "not_found" }
+```
 
-## ⚙️ Customizing Error Codes
+Field errors are sent as `errors`, and `code` as `errorCode`:
 
-Default HTTP status codes are `400` (validation), `401` (unauthenticated), and `500` (server error). Override them once at app startup with `setErrorCodes`:
+```json
+{
+  "message": "This email is already registered.",
+  "error": "This email is already registered.",
+  "errorCode": "conflict",
+  "errors": { "email": ["This email is already registered."] }
+}
+```
+
+See [how thrown errors become responses](https://github.com/yatendra121/qnx/tree/main/packages/response#how-thrown-errors-become-responses) for every class.
+
+### Using with plain Express
+
+Without `@qnx/response`, write one error middleware and register it after your routes. Send the error's fields for an `ApiError`, and a generic 500 for anything else, so a database message never reaches the client:
 
 ```ts
-import { setErrorCodes } from '@qnx/errors'
+import type { ErrorRequestHandler } from 'express'
+import { ApiError } from '@qnx/errors'
 
-setErrorCodes({
-  VALIDATION_ERROR_CODE: 422,
-  UNAUTHENTICATED_USER_ERROR_CODE: 403,
-  SERVER_ERROR_CODE: 503
+export const errorHandler: ErrorRequestHandler = (err, req, res, next) => {
+  if (res.headersSent) return next(err)
+  if (err instanceof ApiError) {
+    return res.status(err.status).json({ message: err.message, errorCode: err.code, errors: err.errors })
+  }
+  console.error(err) // your logger
+  res.status(500).json({ message: 'Something went wrong. Please try again.', errorCode: 'server_error' })
+}
+
+app.get('/users/:id', async (req, res) => {
+  res.json({ data: await getUser(Number(req.params.id)) })
 })
+
+app.use(errorHandler)
 ```
 
-Only the codes you pass change, and the others keep their current values.
+```json
+{ "message": "User not found.", "errorCode": "not_found" }
+```
 
-The change applies to the whole process, so call it before any errors are created. Errors that already exist keep the code they were created with.
-
-The current values are available as `errorCodes`:
+Express 5 passes an error thrown in an `async` route to the error middleware. Express 4 doesn't: the rejected promise is unhandled, and Node stops the process. On Express 4, pass the error on yourself, or use `@qnx/response`, which does it for you:
 
 ```ts
-import { errorCodes } from '@qnx/errors'
-
-errorCodes.VALIDATION_ERROR_CODE // 422
+// Express 4
+app.get('/users/:id', async (req, res, next) => {
+  try {
+    res.json({ data: await getUser(Number(req.params.id)) })
+  } catch (err) {
+    next(err)
+  }
+})
 ```
 
 ---
 
 ## 📘 Error Class Reference
 
-| Class | Constructor | HTTP Code | Use When |
-| ----- | ----------- | --------- | -------- |
-| `InvalidValueError` | `(message, { key })` | 400 | A single field is invalid |
-| `ValidationError` | `(message, { errRes: { errors } })` | 400 | Multiple fields fail validation |
-| `UnauthenticatedUserError` | `(message)` | 401 | Auth token missing or invalid |
-| `ServerError` | `(message)` | 500 | Internal failure the user can't fix |
-| `ApiError` | `(message, code, { errRes }?)` | Custom | Any scenario needing a custom code |
+| Class | Constructor | Status | Use When |
+| ----- | ----------- | ------ | -------- |
+| `BadRequestError` | `(message?, options?)` | 400 | The request is invalid, but not one field |
+| `InvalidValueError` | `(message, { key, code?, cause? })` | 400 | A single field is invalid |
+| `ValidationError` | `(message, { errors, code?, cause? })` | 400 | Multiple fields fail validation |
+| `UnauthenticatedUserError` | `(message?, options?)` | 401 | Auth token missing or invalid |
+| `ForbiddenError` | `(message?, options?)` | 403 | Signed in, but not allowed |
+| `NotFoundError` | `(message?, options?)` | 404 | The resource doesn't exist |
+| `ConflictError` | `(message?, options?)` | 409 | Conflicts with existing data, such as a duplicate email |
+| `TooManyRequestsError` | `(message?, options?)` | 429 | Rate limited |
+| `ServerError` | `(message?, options?)` | 500 | Internal failure the user can't fix |
+| `ApiError` | `(message, { status, errors?, code?, cause? })` | `status` | Any other status, and the base for your own classes |
+
+`options` is `{ errors?, code?, cause? }`. The statuses are fixed; for another status, use `ApiError` or your own subclass.
 
 ### Inheritance
 
@@ -273,70 +401,98 @@ Every class extends `ApiError`, so `err instanceof ApiError` matches all of them
 ```text
 Error
 └── ApiError
+    ├── BadRequestError
     ├── ValidationError
     │   └── InvalidValueError
     ├── UnauthenticatedUserError
+    ├── ForbiddenError
+    ├── NotFoundError
+    ├── ConflictError
+    ├── TooManyRequestsError
     └── ServerError
 ```
-
-### Methods available on all classes
-
-| Method | Returns | Description |
-| ------ | ------- | ----------- |
-| `.getCode()` | `number` | The HTTP status code |
-| `.getErrorResponse()` | `ErrorResponse \| undefined` | The structured error payload. Always `undefined` for `UnauthenticatedUserError` and `ServerError` |
 
 ### Properties available on all classes
 
 | Property | Type | Description |
 | -------- | ---- | ----------- |
 | `.message` | `string` | The error message (from `Error`) |
-| `.name` | `string` | The class name, such as `'ValidationError'`. It's set as a string, so it survives minification |
+| `.name` | `string` | The class name, such as `'ValidationError'`. This package's classes set it as a string, so it survives minification. Your own subclasses get their class name |
 | `.stack` | `string \| undefined` | The stack trace (from `Error`) |
-| `.errorCode` | `number` | The value returned by `.getCode()` |
-| `.errorResponse` | `ErrorResponse \| undefined` | The value returned by `.getErrorResponse()` |
+| `.status` | `number` | The HTTP status, from 400 to 599 |
+| `.errors` | `ApiResponseErrors \| undefined` | Field errors, always a list per field |
+| `.code` | `string \| undefined` | Sent as `errorCode` |
+| `.cause` | `unknown` | The `cause` option. Like `Error`'s own, it exists only when given |
 
-- `JSON.stringify(error)` includes only `name`, `errorCode` and `errorResponse`. `message` and `stack` are left out, so log them separately.
-- The constructors don't accept a `cause` option, and passing one is ignored.
-
-### `ApiResponseErrorsValue` methods
-
-| Method | Returns | Description |
-| ------ | ------- | ----------- |
-| `ApiResponseErrorsValue.getInstance()` | `ApiResponseErrorsValue` | Creates a new, empty instance. Same as `new ApiResponseErrorsValue()` |
-| `.addError(key, message)` | `this` | Appends a message to a field's list and keeps other fields |
-| `.setError(key, message)` | `this` | Clears the errors for **all** fields, then sets this one |
-| `.hasErrors()` | `boolean` | Whether any errors have been added |
-| `.getErrors()` | `ApiResponseErrors \| undefined` | The `{ field: [messages] }` map, or `undefined` if there are no errors |
-| `.getErrorResponse()` | `ErrorResponse` | The same map as `{ errors }`, ready to pass as `errRes` |
-
-### Other exports
-
-| Export | Description |
-| ------ | ----------- |
-| `setErrorCodes(codes)` | Changes the default status codes. See [Customizing Error Codes](#-customizing-error-codes) |
-| `errorCodes` | The current status codes |
+- `JSON.stringify(error)` and `res.json(error)` send `{ name, message, status, code, errors }`, through `toJSON()`. The `stack` and `cause` are left out, so they never reach a client; log them separately.
+- Logs and stack traces show the class name, such as `NotFoundError: Resource not found.`. The package isn't minified, so your bundler decides whether class names are kept.
 
 ### Types
 
 ```ts
-import type { ApiResponseErrors, ErrorCodes, ErrorResponse } from '@qnx/errors'
+import type { ApiErrorJSON, ApiErrorOptions, ApiResponseErrors, FieldErrors } from '@qnx/errors'
 
-// Field names mapped to their messages
+// Field errors as you pass them: one message or a list per field
+type FieldErrors = Record<string, string | string[]>
+
+// Field errors as they are read back and sent: always a list per field
 type ApiResponseErrors = Record<string, string[]>
 
-// The `errRes` option and the return value of getErrorResponse()
-interface ErrorResponse {
-  errors?: ApiResponseErrors
+// The options every error class shares. ApiError also takes `status`.
+interface ApiErrorOptions {
+  errors?: FieldErrors
+  code?: string // sent as `errorCode`
+  cause?: unknown // kept for logs, never sent
 }
 
-// The argument to setErrorCodes() is Partial<ErrorCodes>
-interface ErrorCodes {
-  VALIDATION_ERROR_CODE: number
-  UNAUTHENTICATED_USER_ERROR_CODE: number
-  SERVER_ERROR_CODE: number
+// What toJSON() returns
+interface ApiErrorJSON {
+  name: string
+  message: string
+  status: number
+  code?: string
+  errors?: ApiResponseErrors
 }
 ```
+
+Each class with a fixed status has it as a literal type, and `instanceof` narrows to the class, your own subclasses included:
+
+```ts
+if (err instanceof NotFoundError) err.status // type 404
+if (err instanceof ApiError) err.status      // type number
+```
+
+---
+
+## 🔄 Migrating from 0.x
+
+1.0.0 makes every constructor take `(message, options)`, gives every error the same `status`, `errors` and `code` properties, and fixes each class's status.
+
+| 0.x | 1.0.0 |
+| --- | ----- |
+| `new ApiError(message, 404)` | `new ApiError(message, { status: 404 })` |
+| `new ApiError(message, 409, { errRes: { errors } })` | `new ApiError(message, { status: 409, errors })` |
+| `new ValidationError(message, { errRes: { errors } })` | `new ValidationError(message, { errors })` |
+| `super(message, 404)` in your own classes | `super(message, { status: 404 })` |
+| `error.getCode()`, `error.errorCode` | `error.status` |
+| `error.getErrorResponse()?.errors`, `error.errorResponse` | `error.errors` |
+| `ApiResponseErrorsValue` | A plain object: `(errors[key] ??= []).push(message)`. See [ValidationError](#validationerror) |
+| `setErrorCodes({ VALIDATION_ERROR_CODE: 422 })` | Removed: statuses are fixed. For a 422, extend `ApiError`: `super(message, { status: 422, errors })` |
+| `errorCodes`, the `ErrorCodes` type | Removed |
+| `new ServerError(message)` | Unchanged, and the message is now optional |
+| The `ErrorResponse` type | `{ errors?: ApiResponseErrors }`, or use `ApiResponseErrors` directly |
+| `this.name = 'PaymentRequiredError'` in your own classes | Not needed: the class name is used |
+| `new ApiError(message, 400)` for a request that can't be read | `new BadRequestError(message)` |
+| `new ApiError(message, { status: 200 })` or another status below 400 | Throws a `RangeError`: an `ApiError` status is from 400 to 599 |
+| `JSON.stringify(error)` gave `{ name, status, errors, code }` | It also has `message` |
+| Your own `NotFoundError`, `ForbiddenError`, `ConflictError` or `TooManyRequestsError` | Import them from this package. They set `code`, so responses also have `errorCode` |
+| TypeScript allowed `import errors from '@qnx/errors'` in ESM projects, which failed in Node | The ESM build has its own declarations, so TypeScript reports it. Use named imports |
+
+In JavaScript, where nothing checks the types, the 0.x forms throw a `TypeError` that shows the 1.0 form: a status number as the second argument, missing options, and `errRes`. Without it, `errRes` would drop the field errors silently.
+
+If you used `setErrorCodes` to send errors with status 200, clients now get the real status (400, 401, 500...). There is no option to keep 200, so update clients that only read the body before upgrading.
+
+`InvalidValueError`, `UnauthenticatedUserError` and `ServerError` keep their constructors, with optional `{ errors, code, cause }` added (`InvalidValueError` builds `errors` from `key`).
 
 ---
 
@@ -349,7 +505,7 @@ AI tools for this package are available via the [QNX MCP Server](https://qnx-mcp
 | Tool | Description |
 | ---- | ----------- |
 | `get-error-class-docs` | Constructor signature, methods, examples, and when to use each error class |
-| `build-api-error` | Instantiate an error class with real values — preview resolved code and errorResponse |
+| `build-api-error` | Instantiate an error class with real values — preview its status, errors, code and HTTP response |
 
 **Supported clients:** Claude Desktop · Claude Code · Cursor · Windsurf · Cline · Continue.dev · Codex CLI · ChatGPT Desktop
 

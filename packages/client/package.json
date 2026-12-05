@@ -1,6 +1,6 @@
 {
   "name": "@qnx/client",
-  "description": "@qnx/client for handling response",
+  "description": "Typed access to the data, message, error code and field errors of @qnx/response API bodies",
   "author": "Yatendra Kushwaha <https://github.com/yatendra121>",
   "version": "0.8.19",
   "license": "MIT",
@@ -10,8 +10,13 @@
     "dist"
   ],
   "keywords": [
+    "api client",
     "response",
-    "client response handler"
+    "errors",
+    "fetch",
+    "axios",
+    "typescript",
+    "qnx"
   ],
   "repository": {
     "type": "git",
@@ -23,17 +28,22 @@
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "require": "./dist/client.cjs",
-      "import": "./dist/client.mjs"
-    }
+      "import": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/client.mjs"
+      },
+      "require": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/client.cjs"
+      }
+    },
+    "./package.json": "./package.json"
   },
-  "unpkg": "./dist/client.iife.js",
-  "jsdelivr": "./dist/client.iife.js",
+  "sideEffects": false,
   "scripts": {
-    "dev": "vite --host",
-    "build": "tsc -p tsconfig.lib.json --noEmit && vite build && dts-bundle-generator --config ./dts-bundle-generator.config.ts",
+    "build": "tsc -p tsconfig.lib.json --noEmit && vite build && dts-bundle-generator --config ./dts-bundle-generator.config.ts && node ../../tools/scripts/esm-declarations.mjs dist",
     "test": "vitest",
+    "test:package": "nx test-package client",
     "test:coverage": "vitest run --coverage",
     "lint:scripts": "eslint . --ext .ts",
     "format:scripts": "prettier . --write",

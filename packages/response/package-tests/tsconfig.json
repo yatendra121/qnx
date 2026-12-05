@@ -1,0 +1,15 @@
+{
+  // Type-checks the tests in this folder against the published declarations: no workspace
+  // `paths`, so @qnx/response and @qnx/errors resolve through package.json `exports` to dist/.
+  // The consumer files in types/ have their own config, which uses Node's module resolution.
+  "compilerOptions": {
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "target": "es2022",
+    "strict": true,
+    "noEmit": true,
+    "types": ["node"],
+    "ignoreDeprecations": "6.0"
+  },
+  "include": ["*.ts"]
+}

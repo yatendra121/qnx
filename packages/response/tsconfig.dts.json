@@ -1,0 +1,18 @@
+{
+  // Emits the published type declarations into dist/types, one file per module. Unlike a
+  // bundler, tsc keeps `import ... from '@qnx/errors'`, so consumers get the types of the
+  // @qnx/errors they installed rather than a copy. @qnx/errors resolves to its built
+  // declarations, which its own build creates first (see dependsOn in project.json).
+  "extends": "./tsconfig.lib.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "sourceMap": false,
+    "rootDir": "./src",
+    "outDir": "./dist/types",
+    "paths": {
+      "@qnx/errors": ["../errors/dist/index.d.ts"]
+    }
+  }
+}

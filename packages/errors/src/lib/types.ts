@@ -1,12 +1,8 @@
-/**
- * Type definition for API response errors.
- * It is a record where the key is a string and the value is an array of strings.
- */
+/** Field errors as they are sent: every field has a list of messages. */
 export type ApiResponseErrors = Record<string, string[]>
 
 /**
- * Interface representing the structure of an error response.
+ * Field errors as you pass them to an error class: one message or a list per field,
+ * `{ email: 'Email is required.' }` or `{ email: ['Too short.', 'Needs a digit.'] }`.
  */
-export interface ErrorResponse {
-    errors?: ApiResponseErrors
-}
+export type FieldErrors = Record<string, string | string[]>

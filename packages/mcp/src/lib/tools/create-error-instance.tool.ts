@@ -2,9 +2,10 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { readOnlyTool, textResult } from './shared'
 
-const errorClasses = ['install', 'http-responses', 'ApiError', 'ValidationError', 'InvalidValueError', 'UnauthenticatedUserError', 'ServerError', 'ApiResponseErrorsValue', 'all'] as const
+const errorClasses = ['install', 'http-responses', 'ApiError', 'ValidationError', 'InvalidValueError', 'UnauthenticatedUserError', 'http-errors',
+    'ServerError', 'ApiResponseErrorsValue', 'all'] as const
 
-type ErrorClassKey = Exclude<typeof errorClasses[number], 'all'>
+type ErrorClassKey = Exclude<(typeof errorClasses)[number], 'all'>
 
 export const errorClassDocs: Record<ErrorClassKey, string> = {
     install: `## Install
@@ -13,56 +14,78 @@ export const errorClassDocs: Record<ErrorClassKey, string> = {
 npm install @qnx/errors
 \`\`\`
 
-It has no dependencies. Use it with \`@qnx/response\`, which needs \`@qnx/errors\` 0.8.8 or later.`,
+It has no dependencies. Use it with \`@qnx/response\` 1.x, which needs \`@qnx/errors\` 1.x.`,
 
     'http-responses': `## What Each Class Sends
 
-The response \`asyncValidatorHandler\` sends when you throw each class, with the default codes:
+The response \`asyncValidatorHandler\` sends when you throw each class:
 
 | You throw | Status | Body | Does your message reach the client? |
 | --- | --- | --- | --- |
-| \`ValidationError\` | 400 | \`{ errors, error }\` | **No.** \`error\` is the first field's first message |
-| \`InvalidValueError\` | 400 | \`{ errors, error }\` | Yes |
-| \`UnauthenticatedUserError\` | 401 | \`{ errorCode: 'unauthenticated', message: 'Unauthenticated' }\` | **No.** It's always the same body |
-| \`ServerError\` | 500 | \`{ message }\` | Yes, so keep it safe to show |
-| \`ApiError\` | Your code | \`{ message }\`, plus \`errors\` and \`error\` if given | Yes |
-| Any other error | 500 | \`{ serverError: { name, message, stack } }\` | **Yes, with the stack trace** |
+| \`BadRequestError\` | 400 | \`{ message, error, errorCode: 'bad_request' }\`, plus \`errors\` if given | Yes |
+| \`ValidationError\` | 400 | \`{ message, error, errorCode: 'validation_failed', errors }\` | **No.** \`message\` and \`error\` are the first field's first message |
+| \`InvalidValueError\` | 400 | \`{ message, error, errorCode: 'validation_failed', errors }\` | Yes |
+| \`UnauthenticatedUserError\` | 401 | \`{ message, error, errorCode: 'unauthenticated' }\` | Yes |
+| \`ForbiddenError\`, \`NotFoundError\`, \`ConflictError\`, \`TooManyRequestsError\` | 403, 404, 409, 429 | \`{ message, error, errorCode }\`, plus \`errors\` if given | Yes |
+| \`ServerError\` | 500 | \`{ message, error, errorCode: 'server_error' }\` | Yes, so keep it safe to show |
+| \`ApiError\` and your own subclasses | The \`status\` you pass, 400-599 | \`{ message, error, errorCode }\`, plus \`errors\` if given. Without a \`code\`, \`errorCode\` comes from the status text, such as \`unprocessable_entity\` for 422 | Yes |
+| Any other error | 500 | \`{ message: 'Something went wrong. Please try again.', error, errorCode: 'server_error' }\` | No. With \`exposeServerError: true\`, also \`serverError: { name, message, stack }\` |
 
-Only the last row calls the \`setCallback\` logger from \`@qnx/response\`. Log the others yourself if you need them.`,
+Every error body has \`message\`, \`error\` and \`errorCode\`. Every 5xx, including a thrown \`ServerError\`, is passed to \`onServerError\` from \`@qnx/response\`. Convert errors from other libraries, such as database errors, with the \`mapError\` option of \`setResponseOptions\` instead of a try/catch.`,
 
     ApiError: `## \`ApiError\`
 
-> Base error class. All other error classes extend this.
-
-**Purpose:** Generic customizable error with a manual HTTP status code and optional field-level error response.
+> Base error class. All other error classes extend this, and so do your own.
 
 **Constructor**
 \`\`\`ts
-new ApiError(message: string, code: number, option?: { errRes?: ErrorResponse })
+new ApiError(message: string, options: { status: number } & ApiErrorOptions)
+
+interface ApiErrorOptions {
+  errors?: FieldErrors   // field errors, sent as \`errors\`: one message or a list per field
+  code?: string          // sent as \`errorCode\`, e.g. 'rate_limited'
+  cause?: unknown        // the original error, for logs; never sent
+}
 \`\`\`
 
-**Methods**
-| Method | Returns | Description |
+Every error class takes \`(message, options)\`. Only \`ApiError\` takes a \`status\`, an integer from 400 to 599; the others have their own. Any other status throws a \`RangeError\`. The 0.x form \`new ApiError(message, 409)\` throws a \`TypeError\` that shows the 1.0 form.
+
+**Properties**
+| Property | Type | Description |
 | --- | --- | --- |
-| \`getCode()\` | \`number\` | The HTTP status code passed to the constructor |
-| \`getErrorResponse()\` | \`ErrorResponse | undefined\` | The error response object, if provided |
+| \`status\` | \`number\` | The HTTP status |
+| \`errors\` | \`ApiResponseErrors | undefined\` | Field errors, sent as \`errors\` |
+| \`code\` | \`string | undefined\` | Sent as \`errorCode\` |
 
 **Example**
 \`\`\`ts
-const error = new ApiError('Something went wrong', 500, {
-  errRes: {
-    errors: {
-      generic: ['Unexpected error occurred']
-    }
-  }
+import { ApiError } from '@qnx/errors'
+
+const error = new ApiError('Code is taken.', {
+  status: 409,
+  errors: { code: ['This code is already in use.'] }
 })
 
-error.message          // "Something went wrong"
-error.getCode()        // 500
-error.getErrorResponse() // { errors: { generic: ['Unexpected error occurred'] } }
+error.message // 'Code is taken.'
+error.status  // 409
+error.errors  // { code: ['This code is already in use.'] }
 \`\`\`
 
-> **Note:** \`ApiError\` is exported from \`@qnx/errors\`. Use it for custom status codes (e.g. 409); prefer the specialized subclasses where one fits.`,
+**Your own error classes:** extend \`ApiError\`. The class name becomes \`name\`, so no \`this.name\` line is needed. 400, 403, 404, 409 and 429 are built in: see http-errors.
+
+\`\`\`ts
+import type { ApiErrorOptions } from '@qnx/errors'
+
+class PaymentRequiredError extends ApiError {
+  constructor(message = 'Upgrade your plan to continue.', options: ApiErrorOptions = {}) {
+    super(message, { ...options, status: 402, code: options.code ?? 'payment_required' })
+  }
+}
+
+new PaymentRequiredError().name // 'PaymentRequiredError'
+\`\`\`
+
+> **Note:** \`ApiError\` is exported from \`@qnx/errors\`, along with the \`ApiErrorOptions\` type. Use it for custom statuses (e.g. 409); prefer the specialized subclasses where one fits.`,
 
     ValidationError: `## \`ValidationError\`
 
@@ -70,36 +93,28 @@ error.getErrorResponse() // { errors: { generic: ['Unexpected error occurred'] }
 
 **Extends:** \`ApiError\`
 
-**Default code:** \`errorCodes.VALIDATION_ERROR_CODE\` (default: \`400\`)
+**Status:** \`400\` · **errorCode:** \`validation_failed\`
 
 **Constructor**
 \`\`\`ts
-new ValidationError(message: string, option: { errRes: ErrorResponse })
+new ValidationError(message: string, options: { errors: FieldErrors, code?: string, cause?: unknown })
 \`\`\`
-
-**Methods**
-| Method | Returns | Description |
-| --- | --- | --- |
-| \`getCode()\` | \`number\` | \`VALIDATION_ERROR_CODE\` (default 400) |
-| \`getErrorResponse()\` | \`ErrorResponse\` | The full field-level error map |
 
 **Example**
 \`\`\`ts
 import { ValidationError } from '@qnx/errors'
 
 throw new ValidationError('Validation failed', {
-  errRes: {
-    errors: {
-      email: ['Email is invalid'],
-      password: ['Password must be at least 8 characters']
-    }
+  errors: {
+    email: ['Email is invalid'],
+    password: ['Password must be at least 8 characters']
   }
 })
 \`\`\`
 
 **Use when:** Multiple fields fail validation at once (e.g. form submission, request body parsing).
 
-> The message passed to the constructor never reaches the client. The response's \`error\` is the first field's first message.`,
+> The response's \`message\` and \`error\` are the first field's first message. The message passed to the constructor is only sent when there are no field errors.`,
 
     InvalidValueError: `## \`InvalidValueError\`
 
@@ -107,28 +122,22 @@ throw new ValidationError('Validation failed', {
 
 **Extends:** \`ValidationError\` → \`ApiError\`
 
-**Default code:** \`errorCodes.VALIDATION_ERROR_CODE\` (default: \`400\`)
+**Status:** \`400\` · **errorCode:** \`validation_failed\`
 
 **Constructor**
 \`\`\`ts
-new InvalidValueError(message: string, { key }: { key: string })
+new InvalidValueError(message: string, options: { key: string, code?: string, cause?: unknown })
 \`\`\`
 
-The \`key\` becomes the field name in \`errorResponse.errors\`, with the message as its value.
-
-**Methods**
-| Method | Returns | Description |
-| --- | --- | --- |
-| \`getCode()\` | \`number\` | \`VALIDATION_ERROR_CODE\` (default 400) |
-| \`getErrorResponse()\` | \`ErrorResponse\` | \`{ errors: { [key]: [message] } }\` |
+The \`key\` becomes the field name in \`errors\`, with the message as its value.
 
 **Example**
 \`\`\`ts
 import { InvalidValueError } from '@qnx/errors'
 
-throw new InvalidValueError('Username cannot contain spaces', { key: 'username' })
+const error = new InvalidValueError('Username cannot contain spaces', { key: 'username' })
 
-// getErrorResponse() → { errors: { username: ['Username cannot contain spaces'] } }
+error.errors // { username: ['Username cannot contain spaces'] }
 \`\`\`
 
 **Use when:** Exactly one field is invalid (e.g. checking a single query param or path value).`,
@@ -139,128 +148,146 @@ throw new InvalidValueError('Username cannot contain spaces', { key: 'username' 
 
 **Extends:** \`ApiError\`
 
-**Default code:** \`errorCodes.UNAUTHENTICATED_USER_ERROR_CODE\` (default: \`401\`)
+**Status:** \`401\`
 
 **Constructor**
 \`\`\`ts
-new UnauthenticatedUserError(message: string)
+new UnauthenticatedUserError(message = 'Unauthenticated', options?: { code?: string })
 \`\`\`
 
-**Methods**
-| Method | Returns | Description |
-| --- | --- | --- |
-| \`getCode()\` | \`number\` | \`UNAUTHENTICATED_USER_ERROR_CODE\` (default 401) |
-| \`getErrorResponse()\` | \`undefined\` | Always undefined — no field-level errors |
+\`code\` defaults to \`'unauthenticated'\`, sent as \`errorCode\`.
 
 **Example**
 \`\`\`ts
 import { UnauthenticatedUserError } from '@qnx/errors'
 
-throw new UnauthenticatedUserError('User not authenticated')
-
-// getCode()          → 401
-// getErrorResponse() → undefined
+throw new UnauthenticatedUserError('Session expired.')
+// → 401 { message: 'Session expired.', error: 'Session expired.', errorCode: 'unauthenticated' }
 \`\`\`
 
 **Use when:** The request lacks a valid session or bearer token.
 
-> The message isn't sent to the client: the response body is always \`{ errorCode: 'unauthenticated', message: 'Unauthenticated' }\`. It's only visible in your own code and logs.`,
+> The message is sent to the client. If clients must not tell login failures apart, throw the same message for each.`,
 
-    ServerError: `## \`ServerError\`
+    'http-errors': `## \`BadRequestError\`, \`ForbiddenError\`, \`NotFoundError\`, \`ConflictError\`, \`TooManyRequestsError\`
 
-> For unexpected internal failures the user cannot fix.
+> The common HTTP errors, each with a default message and \`errorCode\`.
 
 **Extends:** \`ApiError\`
 
-**Default code:** \`errorCodes.SERVER_ERROR_CODE\` (default: \`500\`)
+| Class | Status | Default message | \`code\` |
+| --- | --- | --- | --- |
+| \`BadRequestError\` | 400 | The request is invalid. | \`bad_request\` |
+| \`ForbiddenError\` | 403 | You do not have permission to do this. | \`forbidden\` |
+| \`NotFoundError\` | 404 | Resource not found. | \`not_found\` |
+| \`ConflictError\` | 409 | This conflicts with existing data. | \`conflict\` |
+| \`TooManyRequestsError\` | 429 | Too many requests. Please try again later. | \`too_many_requests\` |
 
 **Constructor**
 \`\`\`ts
-new ServerError(message: string)
+new NotFoundError(message?: string, options?: { errors?: FieldErrors, code?: string, cause?: unknown })
+// The same for BadRequestError, ForbiddenError, ConflictError and TooManyRequestsError.
 \`\`\`
 
-**Methods**
-| Method | Returns | Description |
-| --- | --- | --- |
-| \`getCode()\` | \`number\` | \`SERVER_ERROR_CODE\` (default 500) |
-| \`getErrorResponse()\` | \`undefined\` | Always undefined — no field-level errors |
+**Example**
+\`\`\`ts
+import { ConflictError, ForbiddenError, NotFoundError } from '@qnx/errors'
+
+if (!store) throw new NotFoundError('Store not found.')
+// → 404 { message: 'Store not found.', error: 'Store not found.', errorCode: 'not_found' }
+
+if (store.ownerId !== user.id) throw new ForbiddenError()
+
+throw new ConflictError('Email is taken.', { errors: { email: ['Email is taken.'] } })
+// → 409 { message: 'Email is taken.', error: 'Email is taken.', errorCode: 'conflict', errors: { email: [...] } }
+\`\`\`
+
+Every class's status is fixed. For another status, use \`ApiError\` or your own subclass.`,
+
+    ServerError: `## \`ServerError\`
+
+> For internal failures the user cannot fix, with a message that is safe to show.
+
+**Extends:** \`ApiError\`
+
+**Status:** \`500\` · **errorCode:** \`server_error\`
+
+**Constructor**
+\`\`\`ts
+new ServerError(message = 'Something went wrong. Please try again.', options?: { code?: string, cause?: unknown })
+\`\`\`
 
 **Example**
 \`\`\`ts
 import { ServerError } from '@qnx/errors'
 
-throw new ServerError('Internal server error')
-
-// getCode()          → 500
-// getErrorResponse() → undefined
+throw new ServerError('Report generation failed.', { cause: err })
+// → 500 { message: 'Report generation failed.', error: 'Report generation failed.', errorCode: 'server_error' }
 \`\`\`
 
-**Use when:** A database call fails, an external service is unreachable, or any unrecoverable runtime error occurs.
+**Use when:** An external service is unreachable, or any failure you want to describe to the user.
 
-> The message reaches the client as \`{ message }\` with no stack trace, so keep it safe to show. \`setCallback\` isn't called for this class, so log the original error yourself. A plain \`throw new Error()\` sends the message and stack trace to the client instead.`,
+> The message reaches the client with no stack trace, so keep it safe to show. Like every 5xx, it is passed to \`onServerError\`; pass the original error as \`cause\` so the log has it. A plain \`throw new Error()\` sends only the \`serverErrorMessage\` option.`,
 
-    ApiResponseErrorsValue: `## \`ApiResponseErrorsValue\`
+    ApiResponseErrorsValue: `## \`ApiResponseErrorsValue\` (removed in 1.0)
 
-> Collects field errors to pass to \`ValidationError\`.
+Collect field errors in a plain object and pass it to \`ValidationError\`. Each field takes one message or a list.
 
-**Methods**
-| Method | Returns | Description |
-| --- | --- | --- |
-| \`getInstance()\` | \`ApiResponseErrorsValue\` | Static. Starts a new collection |
-| \`addError(key, message)\` | \`this\` | Adds a message, keeping everything collected so far |
-| \`setError(key, message)\` | \`this\` | **Replaces everything collected so far**, including other fields |
-| \`hasErrors()\` | \`boolean\` | Whether any error was collected |
-| \`getErrors()\` | \`ApiResponseErrors | undefined\` | The collected errors, or \`undefined\` if there are none |
-| \`getErrorResponse()\` | \`ErrorResponse\` | \`{ errors }\`, ready to pass as \`errRes\` |
-
-**Example**
 \`\`\`ts
-import { ApiResponseErrorsValue, ValidationError } from '@qnx/errors'
+import { ValidationError } from '@qnx/errors'
 
-const collected = ApiResponseErrorsValue.getInstance()
-if (!body.email) collected.addError('email', 'Email is required.')
-if (!body.name) collected.addError('name', 'Name is required.')
+const errors: Record<string, string[]> = {}
+if (!body.email) (errors.email ??= []).push('Email is required.')
+if (!body.name) (errors.name ??= []).push('Name is required.')
 
-if (collected.hasErrors()) {
-  throw new ValidationError('Validation failed', { errRes: collected.getErrorResponse() })
+if (Object.keys(errors).length > 0) {
+  throw new ValidationError('Validation failed', { errors })
 }
 \`\`\`
 
-> Use \`addError\` to collect errors. Two \`setError\` calls keep only the second.`
+| 0.x | 1.0 |
+| --- | --- |
+| \`ApiResponseErrorsValue.getInstance()\` | \`const errors: Record<string, string[]> = {}\` |
+| \`.addError(key, message)\` | \`(errors[key] ??= []).push(message)\` |
+| \`.hasErrors()\` | \`Object.keys(errors).length > 0\` |
+| \`.getErrors()\` | \`errors\` |`
 }
 
 export const errorSummaryDocs = `## Summary
 
-| Error Class | Purpose | Default Code | Use When |
+| Error Class | Purpose | Status | Use When |
 | --- | --- | --- | --- |
-| \`ApiError\` | Generic base error | Custom | No subclass fits, e.g. a 409 conflict |
+| \`ApiError\` | Generic base error, and the base of your own classes | The \`status\` you pass | No subclass fits, e.g. a 409 conflict |
+| \`BadRequestError\` | A request that can't be read | 400 | A malformed or unsupported request |
 | \`ValidationError\` | Multi-field validation | 400 | Input or schema validation fails |
 | \`InvalidValueError\` | Single-field validation | 400 | One field like \`email\` or \`username\` is bad |
 | \`UnauthenticatedUserError\` | Auth failure | 401 | User not logged in or token missing |
+| \`ForbiddenError\` | No permission | 403 | Signed in, but not allowed |
+| \`NotFoundError\` | Missing resource | 404 | The record or route doesn't exist |
+| \`ConflictError\` | Conflicting data | 409 | A duplicate email, a stale update |
+| \`TooManyRequestsError\` | Rate limit | 429 | The client sent too many requests |
 | \`ServerError\` | Internal system failure | 500 | Something broke that the user cannot fix |`
 
-export const errorCodesDocs = `## Customizing Error Codes
+export const errorCodesDocs = `## Status codes are fixed
 
-Change the default HTTP status codes for the whole app using \`setErrorCodes\`, for example to send validation failures as 422:
+\`setErrorCodes\` and \`errorCodes\` were removed in 1.0: each class has a fixed status. For another status, throw \`ApiError\` or your own subclass:
 
 \`\`\`ts
-import { setErrorCodes } from '@qnx/errors'
+import { ApiError } from '@qnx/errors'
 
-setErrorCodes({
-  VALIDATION_ERROR_CODE: 422, // default 400
-  UNAUTHENTICATED_USER_ERROR_CODE: 401,
-  SERVER_ERROR_CODE: 500
-})
+// 0.x: setErrorCodes({ VALIDATION_ERROR_CODE: 422 })
+throw new ApiError('Validation failed', { status: 422, errors: { email: 'Email is invalid.' } })
+// → 422 { message, error, errorCode: 'unprocessable_entity', errors: { email: ['Email is invalid.'] } }
 \`\`\`
 
-All three keys are optional — only the ones you provide will be updated. Call it once at startup: the classes read the codes when they're constructed. \`errorCodes\` holds the current values, and the \`ApiResponseErrors\` and \`ErrorResponse\` types describe the error maps.`
+An app that set the codes to 200, so clients read only the body, now sends the real statuses. Update those clients before upgrading.`
 
 export function registerCreateErrorInstanceTool(server: McpServer) {
     server.registerTool(
         'get-error-class-docs',
         {
             ...readOnlyTool('@qnx/errors docs'),
-            description: 'Get documentation for @qnx/errors — structured error types (ValidationError, UnauthenticatedUserError, ServerError, InvalidValueError) that integrate with @qnx/response to produce consistent HTTP error responses. http-responses shows what each class sends to the client. Pass "all" for the full reference including the summary table and custom codes guide.',
+            description: 'Get documentation for @qnx/errors — structured error types (BadRequestError, ValidationError, InvalidValueError, UnauthenticatedUserError, ForbiddenError, NotFoundError, ConflictError, TooManyRequestsError, ServerError) that integrate with @qnx/response to produce consistent HTTP error responses. http-responses shows what each class sends to the client. Pass "all" for the full reference including the summary table and custom codes guide.',
             inputSchema: {
                 errorClass: z.enum(errorClasses).describe(
                     errorClasses.join(' | ')

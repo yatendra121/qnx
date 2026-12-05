@@ -12,6 +12,7 @@ import { execSync } from 'child_process'
 import { copyFileSync, readFileSync, writeFileSync } from 'fs'
 import chalk from 'chalk'
 import { resolve } from 'path'
+import { distTag } from './dist-tag.mjs'
 
 function invariant(condition, message) {
     if (!condition) {
@@ -66,6 +67,10 @@ try {
     console.error(e.message)
     console.error(chalk.bold.red(`Error reading package.json file from library build output.`))
 }
+
+// A prerelease goes to its own dist-tag (`beta`), never to `latest`, unless a tag was passed.
+const packageVersion = JSON.parse(readFileSync('package.json', 'utf8')).version
+if (!process.argv[4]) tag = distTag(packageVersion)
 
 // Execute "npm publish" to publish
 let command = 'npm publish --access=public'

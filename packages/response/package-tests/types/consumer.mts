@@ -1,0 +1,114 @@
+// An ESM consumer. Every line must compile against the published declarations.
+import express from 'express'
+import type { Request, Response } from 'express'
+import { expectTypeOf } from 'vitest'
+import { z } from 'zod'
+import { ApiError, ConflictError, NotFoundError } from '@qnx/errors'
+import type { ApiErrorJSON, FieldErrors } from '@qnx/errors'
+import {
+  ApiResponse,
+  apiErrorHandler,
+  asyncValidatorHandler,
+  errorApiResponse,
+  initializeApiResponse,
+  notFoundHandler,
+  setResponseOptions
+} from '@qnx/response'
+import type {
+  AdditionalFields,
+  ApiErrorBody,
+  ApiResponseBody,
+  ApiSuccessBody,
+  AsyncHandler,
+  ErrorMapper,
+  RequestSchemas,
+  ResponseOptions,
+  ServerErrorHandler,
+  StandardSchemaV1,
+  ValidatedRequest
+} from '@qnx/response'
+// As in Node, the ESM build has no default export.
+// @ts-expect-error -- no default export
+import responseDefault from '@qnx/response'
+void responseDefault
+
+const app = express()
+app.use(notFoundHandler)
+app.use(apiErrorHandler)
+
+// Schemas type the validated request.
+const handler = asyncValidatorHandler(
+  {
+    body: z.object({ email: z.email(), age: z.coerce.number() }),
+    params: z.object({ id: z.uuid() })
+  },
+  async (req, res) => {
+    expectTypeOf(req.body).toEqualTypeOf<{ email: string; age: number }>()
+    expectTypeOf(req.params).toEqualTypeOf<{ id: string }>()
+    expectTypeOf(req.query).toEqualTypeOf<Request['query']>()
+    expectTypeOf(res).toEqualTypeOf<Response>()
+    return initializeApiResponse<{ id: string }>().setData({ id: req.params.id })
+  }
+)
+expectTypeOf(handler).toEqualTypeOf<AsyncHandler>()
+app.post('/users/:id', handler)
+
+// Without schemas, the request is Express's.
+app.get(
+  '/',
+  asyncValidatorHandler(async (req) => {
+    expectTypeOf(req).toEqualTypeOf<Request>()
+    throw new NotFoundError()
+  })
+)
+
+// The builder is typed and chainable.
+const built = ApiResponse.getInstance<number[]>()
+  .setData([1])
+  .setMessage('ok')
+  .setStatusCode(200)
+  .setAdditional({ page: 1 })
+expectTypeOf(built).toEqualTypeOf<ApiResponse<number[]>>()
+// @ts-expect-error data must match the type parameter
+ApiResponse.getInstance<number[]>().setData('nope')
+// @ts-expect-error standard fields can't be set as additional fields
+initializeApiResponse().setAdditional({ message: 'x' })
+expectTypeOf<{ page: number }>().toExtend<AdditionalFields>()
+
+// Errors from @qnx/errors keep their literal status and options.
+const conflict = new ConflictError('Taken.', { errors: { email: 'Taken.' }, cause: new Error() })
+expectTypeOf(conflict.status).toEqualTypeOf<409>()
+expectTypeOf(conflict.toJSON()).toEqualTypeOf<ApiErrorJSON>()
+expectTypeOf<{ email: string }>().toExtend<FieldErrors>()
+// @ts-expect-error ApiError needs a status
+new ApiError('x', {})
+
+// Options.
+const mapError: ErrorMapper = (error) =>
+  error instanceof Error ? new ApiError('Busy.', { status: 503 }) : null
+const onServerError: ServerErrorHandler = (error, req) => {
+  expectTypeOf(error).toEqualTypeOf<Error>()
+  expectTypeOf(req).toEqualTypeOf<Request | undefined>()
+}
+const options: ResponseOptions = { mapError, onServerError, exposeServerError: false }
+setResponseOptions(options)
+// @ts-expect-error serverErrorMessage is a string
+setResponseOptions({ serverErrorMessage: 1 })
+
+// errorApiResponse and the body types.
+declare const res: Response
+expectTypeOf(errorApiResponse(res, new Error())).toEqualTypeOf<Response>()
+// The README's client example: errorCode tells the bodies apart.
+declare const body: ApiResponseBody<{ id: string }>
+if (body.errorCode !== undefined) {
+  expectTypeOf(body).toEqualTypeOf<ApiErrorBody>()
+  expectTypeOf(body.errorCode).toEqualTypeOf<string>()
+} else {
+  expectTypeOf(body).toEqualTypeOf<ApiSuccessBody<{ id: string }>>()
+  expectTypeOf(body.data).toEqualTypeOf<{ id: string } | undefined>()
+}
+
+// The schema types are exported for writing helpers.
+type UserSchemas = { body: StandardSchemaV1<unknown, { name: string }> }
+expectTypeOf<UserSchemas>().toExtend<RequestSchemas>()
+expectTypeOf<ValidatedRequest<UserSchemas>['body']>().toEqualTypeOf<{ name: string }>()

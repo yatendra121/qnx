@@ -1,30 +1,99 @@
+import { STATUS_CODES } from 'node:http'
 import type { Response as ExResponse } from 'express'
-import type { ApiResponseErrors } from '@qnx/errors'
-import { responseOptions } from './options'
+import type { ApiResponseErrors, FieldErrors } from '@qnx/errors'
+import { firstError } from './fieldErrors'
+
+/** On the prototype of every `ApiResponse`, from any copy of this package. */
+const brand = Symbol.for('@qnx/response.ApiResponse')
+
+/** The body fields `ApiResponse` sets itself, which `setAdditional` can't replace. */
+type StandardField = 'data' | 'message' | 'error' | 'errors' | 'errorCode'
+const standardFields: ReadonlySet<string> = new Set<StandardField>([
+    'data',
+    'message',
+    'error',
+    'errors',
+    'errorCode'
+])
+
+/** Extra top-level fields for `setAdditional`. The standard fields are rejected at compile time too. */
+export type AdditionalFields = { [key: string]: unknown } & { [K in StandardField]?: never }
 
 /**
- * Class for sending API responses.
+ * The body of a success response (status below 400), plus any `setAdditional` fields. It never
+ * has `errorCode` or `error`, so `body.errorCode !== undefined` tells an error body apart.
+ */
+export interface ApiSuccessBody<T = unknown> {
+    data?: T
+    message?: string
+    errorCode?: undefined
+    error?: undefined
+    [key: string]: unknown
+}
+
+/** The body of an error response (status 400 or higher), plus any `setAdditional` fields. */
+export interface ApiErrorBody {
+    message?: string
+    /** The same text as `message`. */
+    error?: string
+    errorCode: string
+    errors?: ApiResponseErrors
+    /** An unexpected error's details, sent only with the `exposeServerError` option. */
+    serverError?: { name?: string; message?: string; stack?: string }
+    [key: string]: unknown
+}
+
+/**
+ * Any body this package sends, for typing a client or a test. `body.errorCode !== undefined`
+ * narrows it to an `ApiErrorBody`; otherwise it is an `ApiSuccessBody<T>`.
+ */
+export type ApiResponseBody<T = unknown> = ApiSuccessBody<T> | ApiErrorBody
+
+/**
+ * Builds a JSON response. Success and error responses have the same shape:
+ *
+ * - `data` and `message` when set.
+ * - From status 400: `error` (the same text as `message`) and `errorCode`: the one you set, or
+ *   `'validation_failed'` for a 400 with field errors, or one from the status text, such as
+ *   `'too_many_requests'` for 429.
+ * - `errors` when set. Without a message, the first field error is the message, and without a
+ *   status, the status is 400.
  *
  * @template T - The type of the data included in the response.
  */
 export class ApiResponse<T = unknown> {
-    #statusCode = 200
-    #additionalData = {}
+    static {
+        Object.defineProperty(this.prototype, brand, { value: true })
+    }
+
+    /**
+     * `instanceof ApiResponse` matches a builder from any copy of this package, as an app that
+     * loads both its ESM and CommonJS builds has. A handler from one copy then sends a builder
+     * from the other as built, not as `{ data: builder }` with a 200. Subclasses keep the usual
+     * check.
+     */
+    static [Symbol.hasInstance](value: unknown): boolean {
+        if (this !== ApiResponse) return Function.prototype[Symbol.hasInstance].call(this, value)
+        return typeof value === 'object' && value !== null && brand in value
+    }
+
+    /** Unset until `setStatusCode`: 200, or 400 when there are field errors. */
+    #statusCode: number | undefined
+    /** A Map, so a `"__proto__"` field from parsed JSON is kept as a field, not a prototype. */
+    #additionalData = new Map<string, unknown>()
 
     protected data?: T
     protected errorCode?: string
     protected errors?: ApiResponseErrors
-    protected error?: string
     protected message?: string
-    protected serverError?: unknown
 
     /**
      * Returns a new instance of ApiResponse.
      *
      * @returns A new ApiResponse instance.
      */
-    static getInstance(): ApiResponse {
-        return new ApiResponse()
+    static getInstance<T = unknown>(): ApiResponse<T> {
+        return new ApiResponse<T>()
     }
 
     /**
@@ -39,7 +108,8 @@ export class ApiResponse<T = unknown> {
     }
 
     /**
-     * Sets the error code for the response.
+     * Sets the error code for the response. An error response without one gets
+     * `'validation_failed'` for a 400 with field errors, or a code from its status text.
      *
      * @param errorCode - The error code to be included in the response.
      * @returns The current ApiResponse instance.
@@ -50,24 +120,14 @@ export class ApiResponse<T = unknown> {
     }
 
     /**
-     * Sets a single error message for the response.
+     * Sets field errors for the response: one message or a list per field. Without a message,
+     * the first field error is the message; without a status code, the status is 400.
      *
-     * @param error - The error message to be included in the response.
+     * @param errors - The field errors, such as `{ email: 'Email is required.' }`.
      * @returns The current ApiResponse instance.
      */
-    setError(error: string) {
-        this.error = error
-        return this
-    }
-
-    /**
-     * Sets multiple errors for the response.
-     *
-     * @param errors - An object containing multiple error messages.
-     * @returns The current ApiResponse instance.
-     */
-    setErrors(errors: ApiResponseErrors) {
-        this.errors = errors
+    setErrors(errors: FieldErrors) {
+        this.errors = toListPerField(errors)
         return this
     }
 
@@ -83,68 +143,128 @@ export class ApiResponse<T = unknown> {
     }
 
     /**
-     * Sets the status code for the response.
+     * Sets the HTTP status code. Without it, the status is 200, or 400 when there are field errors.
      *
-     * @param statusCode - The HTTP status code to be used for the response.
+     * @param statusCode - An integer from 200 to 599.
      * @returns The current ApiResponse instance.
+     * @throws RangeError for any other status code, where it is set rather than when it is sent.
      */
     setStatusCode(statusCode: number) {
+        if (!Number.isInteger(statusCode) || statusCode < 200 || statusCode > 599) {
+            throw new RangeError(
+                `A response status code must be an integer from 200 to 599, not ${String(statusCode)}.`
+            )
+        }
         this.#statusCode = statusCode
         return this
     }
 
     /**
-     * Sets a server error for the response. When `exposeServerError` has been turned off with
-     * `setResponseOptions`, the error is left out and the message is "Internal Server Error",
-     * unless a message has already been set.
+     * Adds top-level fields to the response body, such as pagination. Each call adds to the
+     * fields of earlier calls.
      *
-     * @param error - The server error to be included in the response.
+     * @param data - The fields to add.
      * @returns The current ApiResponse instance.
+     * @throws TypeError for a field this class sets itself (`data`, `message`, `error`,
+     * `errors`, `errorCode`): use its own method instead.
      */
-    setServerError(error: unknown) {
-        if (!responseOptions.exposeServerError) {
-            this.message ??= 'Internal Server Error'
-            return this
+    setAdditional(data: AdditionalFields) {
+        for (const key of Object.keys(data)) {
+            if (standardFields.has(key)) {
+                throw new TypeError(
+                    `setAdditional can't set "${key}", which ApiResponse sets itself. Use its own method, such as setData or setMessage.`
+                )
+            }
         }
-        // Anything can be thrown or rejected, including primitives, null and undefined.
-        const isObject = typeof error === 'object' && error !== null
-        const err = (isObject ? error : { message: String(error) }) as Partial<Error>
-        this.serverError = {
-            name: err.name,
-            message: err.message,
-            stack: err.stack
-        }
+        for (const [key, value] of Object.entries(data)) this.#additionalData.set(key, value)
         return this
     }
 
     /**
-     * Sets additional data to be included in the response.
-     *
-     * @param data - An object containing additional data.
-     * @returns The current ApiResponse instance.
-     */
-    setAdditional(data: { [key: string]: unknown }) {
-        this.#additionalData = data
-        return this
-    }
-
-    /**
-     * Sends the API response using the provided Express response object.
-     * If a response has already been sent (e.g. a direct `*ApiResponse` call without `return`),
-     * this is a no-op instead of raising ERR_HTTP_HEADERS_SENT.
+     * Sends the response as JSON with the given Express response, keeping headers set on it.
+     * If a response has already been sent, this does nothing instead of raising
+     * ERR_HTTP_HEADERS_SENT. The builder isn't changed, so it can be sent again.
      *
      * @param response - The Express response object to send the response with.
-     * @returns The response sent by the Express response object.
+     * @returns The Express response.
      */
-    response(response: ExResponse) {
+    send(response: ExResponse): ExResponse {
         if (response.headersSent) return response
-        if (this.errors) this.error = this.errors[Object.keys(this.errors)?.[0]]?.[0]
-        // Class fields exist on the instance even when unset, so skip undefined values to keep them from overriding additional data.
-        const fields = Object.entries(this).filter(([, value]) => value !== undefined)
-        return response
-            .status(this.#statusCode)
-            .send({ ...this.#additionalData, ...Object.fromEntries(fields) })
+        // An empty object, such as errors collected from a loop that found none, is no errors.
+        const errors = this.errors && Object.keys(this.errors).length > 0 ? this.errors : undefined
+        const status = this.#statusCode ?? (errors ? 400 : 200)
+        // The standard fields always come in this order, whichever setter ran first: data,
+        // message, error, errorCode, errors. Then a subclass's own fields, then setAdditional's.
+        const body: Record<string, unknown> = {}
+        if (this.data !== undefined) body.data = this.data
+        const message = this.message ?? (errors ? firstError(errors) : undefined)
+        if (message !== undefined) body.message = message
+        // Only error responses have an error code, so a client can tell them apart by it. Field
+        // errors with a 400 get the code a thrown ValidationError has, so a client handles both
+        // the same way.
+        if (status >= 400) {
+            if (message !== undefined) body.error = message
+            body.errorCode =
+                this.errorCode ??
+                (status === 400 && errors ? 'validation_failed' : codeForStatus(status))
+        }
+        if (errors) body.errors = errors
+        // Class fields exist on the instance even when unset, so undefined ones are skipped.
+        for (const key of Object.keys(this)) {
+            const value = this[key as keyof this]
+            if (value !== undefined && !standardFields.has(key)) body[key] = value
+        }
+        for (const [key, value] of this.#additionalData) {
+            // Defined rather than assigned: assigning "__proto__" would set the body's prototype
+            // and drop the field.
+            Object.defineProperty(body, key, {
+                value,
+                writable: true,
+                enumerable: true,
+                configurable: true
+            })
+        }
+        return response.status(status).json(body)
     }
+}
+
+/**
+ * The `errorCode` of an error response that has none, from its status text: 413 is
+ * `'payload_too_large'`, 422 is `'unprocessable_entity'`.
+ */
+function codeForStatus(status: number): string {
+    let code = statusCodes.get(status)
+    if (code === undefined) {
+        const text = STATUS_CODES[status] ?? `http ${status}`
+        code = text
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '_')
+            .replace(/^_|_$/g, '')
+        statusCodes.set(status, code)
+    }
+    return code
+}
+
+/** `codeForStatus` results. At most 400 entries, one per status from 200 to 599. */
+const statusCodes = new Map<number, string>()
+
+/**
+ * `{ email: 'Required.' }` becomes `{ email: ['Required.'] }`. Field errors that are already
+ * lists, the usual case, are kept as they are, without a copy.
+ */
+function isListPerField(errors: FieldErrors): errors is ApiResponseErrors {
+    return Object.values(errors).every((value) => typeof value !== 'string')
+}
+
+function toListPerField(errors: FieldErrors): ApiResponseErrors {
+    if (isListPerField(errors)) return errors
+    // fromEntries makes a field named "__proto__" an own property instead of the prototype.
+    return Object.fromEntries(
+        Object.entries(errors).map(([field, value]) => [
+            field,
+            typeof value === 'string' ? [value] : value
+        ])
+    )
 }
 
 /**
@@ -152,6 +272,6 @@ export class ApiResponse<T = unknown> {
  *
  * @returns A new instance of the ApiResponse class.
  */
-export function initializeApiResponse() {
-    return ApiResponse.getInstance()
+export function initializeApiResponse<T = unknown>() {
+    return ApiResponse.getInstance<T>()
 }

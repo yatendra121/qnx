@@ -1,62 +1,283 @@
+import { ApiError, ValidationError } from '@qnx/errors'
+import type { ApiResponseErrors } from '@qnx/errors'
+import type { Request as ExRequest, Response as ExResponse } from 'express'
 import { ApiResponse } from './apiResponse'
-import { ApiResponseErrors, ValidationError, errorCodes } from '@qnx/errors'
-import { ApiResponseErrorsValue } from './apiResponseErrorsValue'
-import type { Response as ExResponse } from 'express'
+import { fieldKey, firstError, groupFieldErrors } from './fieldErrors'
+import type { PathSegment } from './fieldErrors'
+import { responseOptions } from './options'
 
 /**
- * Sends a validation API response with multiple validation errors.
+ * Sends the response for any thrown value. `asyncValidatorHandler`, `apiErrorHandler` and
+ * `notFoundHandler` call it, and you can call it in plain Express middleware:
+ * `errorApiResponse(res, new ForbiddenError())`. Errors are handled in this order:
  *
- * Prefer throwing `ValidationError` inside `asyncValidatorHandler`; use this function
- * only where throwing is not an option (e.g. plain Express middleware outside the handler).
+ * 1. `ApiError` and its subclasses: its status, message, field errors and code.
+ * 2. A ZodError: 400 with the field errors, like a `ValidationError`.
+ * 3. A 4xx error that is safe to show, such as body-parser's malformed JSON (400) or body too large (413).
+ * 4. The `mapError` option, when it returns an `ApiError`.
+ * 5. Anything else: 500, like a `ServerError`, with the `serverErrorMessage` option.
+ *
+ * Every 5xx, including a thrown `ServerError`, is passed to `onServerError` (or `console.error`
+ * without it). Every error response has `message`, `error` and `errorCode`, plus `errors`
+ * when present. An error without a code gets one from its status text, such as
+ * `'payload_too_large'` for 413.
+ *
+ * Headers that describe the content the handler meant to send (`Content-Type`,
+ * `Content-Disposition`, `ETag` and the like) are removed, and `Cache-Control` becomes `no-store`;
+ * others, such as CORS headers, are kept. If the response has already started, the error can't
+ * be sent: it is passed to `onServerError`, and an unfinished response is closed.
  *
  * @param response - The Express response object to send the response with.
- * @param errors - An object containing multiple validation errors.
- * @param statusCode - The HTTP status code to respond with. Defaults to the configured validation error code.
- * @returns The API response with a validation error code and errors.
+ * @param error - The caught value. Anything can be thrown, so any value is accepted.
+ * @returns The Express response.
  */
-export function invalidApiResponse(
-    response: ExResponse,
-    errors: ApiResponseErrors | undefined,
-    statusCode: number = errorCodes.VALIDATION_ERROR_CODE
-) {
-    const apiRes = ApiResponse.getInstance()
-    if (errors) apiRes.setErrors(errors)
-    return apiRes.setStatusCode(statusCode).response(response)
+export function errorApiResponse(response: ExResponse, error: unknown): ExResponse {
+    // Express sets res.req, so the request reaches mapError and onServerError without a new parameter.
+    // Typed as always set, but a response Express didn't create may not have one.
+    const req: ExRequest | undefined = response.req
+    if (response.headersSent) {
+        // The client will never see this error, whatever its status, so it goes to the logs.
+        reportServerError(error, req)
+        // A response that has started but not finished would wait for a body that never comes.
+        // Closing it, as Express's own error handler does, tells the client it failed instead
+        // of letting a truncated body look complete.
+        // Optional calls: a response Express didn't create, such as a test double, may lack them.
+        if (!response.writableEnded) response.destroy?.()
+        return response
+    }
+
+    const reply = describeErrorSafely(error, req)
+    // The original error, not a mapped one, is what helps when reading the logs.
+    if (reply.status >= 500) reportServerError(error, req)
+    resetContentHeaders(response)
+
+    const apiRes = ApiResponse.getInstance().setStatusCode(reply.status)
+    if (reply.serverError) apiRes.setAdditional({ serverError: reply.serverError })
+    if (reply.message !== undefined) apiRes.setMessage(reply.message)
+    if (reply.errors) apiRes.setErrors(reply.errors)
+    if (reply.code) apiRes.setErrorCode(reply.code)
+    return apiRes.send(response)
+}
+
+/** What an error response contains. Without a `message`, the first field error is sent. */
+interface ErrorReply {
+    status: number
+    message?: string
+    errors?: ApiResponseErrors
+    code?: string
+    /** An unexpected error's details, only with the `exposeServerError` option. */
+    serverError?: { name?: string; message?: string; stack?: string }
 }
 
 /**
- * Sends a validation API response with a single validation error.
- *
- * @deprecated Throw `InvalidValueError` from `@qnx/errors` instead — it produces the identical
- * response via `asyncValidatorHandler`, needs no `res`, and halts execution:
- * `throw new InvalidValueError('Email is required.', { key: 'email' })`
- *
- * @param response - The Express response object to send the response with.
- * @param errorKey - The key associated with the validation error.
- * @param errorMessage - The validation error message to be sent.
- * @returns The API response with a validation error code and a single error.
+ * Headers the handler set for the response it meant to send, which would mislabel the error:
+ * a JSON error sent as `text/csv`, as a download, or with the ETag of other content.
  */
-export function invalidValueApiResponse(
-    response: ExResponse,
-    errorKey: string,
-    errorMessage: string
-) {
-    return invalidApiResponse(response, { [errorKey]: [errorMessage] })
+const contentHeaders = [
+    'content-type',
+    'content-disposition',
+    'content-encoding',
+    'content-language',
+    'content-range',
+    'etag',
+    'last-modified',
+    'expires'
+]
+
+/**
+ * Removes the headers of the response the handler meant to send. Other headers, such as CORS,
+ * `Retry-After` or a request id, are kept. A `Cache-Control` header becomes `no-store`, so an
+ * error isn't cached by a CDN for as long as the content would have been.
+ */
+function resetContentHeaders(response: Partial<ExResponse>) {
+    // A response Express didn't create, such as a test double, may have no header methods.
+    if (!response.removeHeader || !response.hasHeader || !response.setHeader) return
+    for (const header of contentHeaders) response.removeHeader(header)
+    if (response.hasHeader('cache-control')) response.setHeader('cache-control', 'no-store')
 }
 
 /**
- * Throws a ValidationError with a single validation error.
- *
- * @deprecated Throw `InvalidValueError` from `@qnx/errors` instead — same behavior with a
- * meaningful error message: `throw new InvalidValueError(errorMessage, { key: errorKey })`
- *
- * @param errorKey - The key associated with the validation error.
- * @param errorMessage - The validation error message.
- * @throws ValidationError - Throws a validation error with the provided error details.
+ * Like `describeError`, but a thrown value that breaks it, such as an object whose `name` getter
+ * throws, still gets a 500 instead of crashing the error handling.
  */
-export function throwInvalidValueApiResponse(errorKey: string, errorMessage: string): never {
-    const errorResponse = new ApiResponseErrorsValue()
-        .setError(errorKey, errorMessage)
-        .getErrorResponse()
-    throw new ValidationError('Error', { errRes: errorResponse })
+function describeErrorSafely(error: unknown, req: ExRequest | undefined): ErrorReply {
+    try {
+        return describeError(error, req)
+    } catch {
+        return unexpectedErrorReply(error)
+    }
+}
+
+/** Decides the response for a thrown value, in the order `errorApiResponse` documents. */
+function describeError(error: unknown, req: ExRequest | undefined): ErrorReply {
+    if (error instanceof ApiError) return describeApiError(error)
+    if (isZodError(error)) {
+        return {
+            status: 400,
+            code: 'validation_failed',
+            // Sent only without field errors, which have the first one as the message.
+            message: error.issues.length === 0 ? 'Validation failed.' : undefined,
+            errors: groupFieldErrors(
+                error.issues.map((issue) => [fieldKey(issue.path), issue.message])
+            )
+        }
+    }
+    if (isClientHttpError(error)) {
+        return { status: error.status, message: error.message }
+    }
+
+    const mapped = mapError(error, req)
+    if (mapped) return describeApiError(mapped)
+
+    return unexpectedErrorReply(error)
+}
+
+/** The 500 for an error this package doesn't know. */
+function unexpectedErrorReply(error: unknown): ErrorReply {
+    return {
+        status: 500,
+        code: 'server_error',
+        message: responseOptions.serverErrorMessage,
+        serverError: responseOptions.exposeServerError ? errorDetails(error) : undefined
+    }
+}
+
+/**
+ * A validation error's `message` is its first field error, because the thrown message is often
+ * a placeholder such as "Validation failed".
+ */
+function describeApiError(error: ApiError): ErrorReply {
+    const { status, errors, code } = error
+    const fieldMessage = error instanceof ValidationError && errors ? firstError(errors) : undefined
+    return {
+        status,
+        message: fieldMessage ?? error.message,
+        errors,
+        code
+    }
+}
+
+/** An error's name, message and stack. Anything can be thrown, including primitives and null. */
+function errorDetails(error: unknown): ErrorReply['serverError'] {
+    if (!isObject(error)) return { message: describeValue(error) }
+    return {
+        name: readString(error, 'name'),
+        message: readString(error, 'message'),
+        stack: readString(error, 'stack')
+    }
+}
+
+/**
+ * Passes an error to `onServerError`, or `console.error` without it, after the response has been
+ * sent: every 5xx, and any error that came too late to be sent. Internal: index.ts doesn't
+ * export it.
+ */
+export function reportServerError(error: unknown, req: ExRequest | undefined) {
+    // Loggers are typed to receive an Error and run outside this try/catch, so a thrown
+    // primitive or null must not reach one that reads `error.stack` and crash the process.
+    const loggable = toError(error)
+    const logger = responseOptions.onServerError
+    // A logger that throws or rejects would otherwise be an uncaught exception or an
+    // unhandled rejection, which stops the process. Like queueMicrotask, this runs it after
+    // the response has been sent.
+    Promise.resolve()
+        // Without a logger, an unexpected error would leave no trace once exposeServerError is off.
+        .then(() => (logger ? logger(loggable, req) : console.error(loggable)))
+        .catch((loggerError: unknown) => {
+            if (!logger) return
+            // A broken logger must not hide the error it was given, or its own failure.
+            try {
+                console.error(loggable)
+                console.error('@qnx/response: onServerError failed:', loggerError)
+            } catch {
+                // Nothing is left to report to.
+            }
+        })
+}
+
+/**
+ * Calls the `mapError` option. A mapper that throws must not hide the original error, which is
+ * sent as a 500; the mapper's own error is reported too, since it is a bug to fix.
+ */
+function mapError(error: unknown, req: ExRequest | undefined): ApiError | undefined {
+    if (!responseOptions.mapError) return undefined
+    try {
+        const mapped = responseOptions.mapError(error, req)
+        return mapped instanceof ApiError ? mapped : undefined
+    } catch (mapperError: unknown) {
+        reportServerError(mapperError, req)
+        return undefined
+    }
+}
+
+/**
+ * An http-errors error that is safe to show to the client: a 4xx `status` and `expose: true`.
+ * body-parser throws these for malformed JSON (400) and bodies over the limit (413).
+ */
+function isClientHttpError(error: unknown): error is { status: number; message: string } {
+    return (
+        isObject(error) &&
+        error.expose === true &&
+        // An integer: any other status would make the error response itself throw.
+        Number.isInteger(error.status) &&
+        typeof error.status === 'number' &&
+        error.status >= 400 &&
+        error.status < 500 &&
+        typeof error.message === 'string'
+    )
+}
+
+/** The part of a ZodError this package reads, so it needs no zod types. */
+interface ZodLikeError {
+    issues: ReadonlyArray<{ readonly path: ReadonlyArray<PathSegment>; readonly message: string }>
+}
+
+/**
+ * Detects a ZodError by shape rather than `instanceof`, so errors thrown by a different
+ * zod module instance (e.g. zod v3, or a duplicated install) are still treated as
+ * validation errors instead of falling through to a 500 server error.
+ * zod classic and v3 name the error 'ZodError'; zod-mini throws the core '$ZodError'.
+ */
+function isZodError(error: unknown): error is ZodLikeError {
+    // Anything can be thrown or rejected, including null and undefined (`Promise.reject()`).
+    return (
+        isObject(error) &&
+        (error.name === 'ZodError' || error.name === '$ZodError') &&
+        Array.isArray(error.issues)
+    )
+}
+
+/** An object or function, whose properties can be read safely. Thrown values can be anything. */
+function isObject(value: unknown): value is { readonly [key: PropertyKey]: unknown } {
+    return (typeof value === 'object' && value !== null) || typeof value === 'function'
+}
+
+/** A string property of a thrown value, or undefined. A getter that throws gives undefined. */
+function readString(value: unknown, key: string): string | undefined {
+    if (!isObject(value)) return undefined
+    try {
+        const property = value[key]
+        return typeof property === 'string' ? property : undefined
+    } catch {
+        return undefined
+    }
+}
+
+/** `String(value)`, which throws for an object without a prototype or with a throwing `toString`. */
+function describeValue(value: unknown): string {
+    try {
+        return String(value)
+    } catch {
+        return Object.prototype.toString.call(value)
+    }
+}
+
+/**
+ * The value `onServerError` receives, which is typed as an `Error`. A thrown primitive or plain
+ * object becomes an Error with the original as its `cause`, so a logger reading `error.stack`
+ * can't crash.
+ */
+function toError(error: unknown): Error {
+    if (error instanceof Error) return error
+    return new Error(readString(error, 'message') ?? describeValue(error), { cause: error })
 }

@@ -18,7 +18,7 @@ import { packages } from '../knowledge/packages'
 import { callTool, compileStrict, fencedBlocks, runSnippet } from './__tests__/contract-helpers'
 import { matchKnownErrors } from './diagnose-error.tool'
 
-const { ApiError, InvalidValueError, ServerError, UnauthenticatedUserError, ValidationError, ApiResponseErrorsValue } = qnxErrors
+const { ApiError, InvalidValueError, ServerError, UnauthenticatedUserError, ValidationError } = qnxErrors
 const { asyncValidatorHandler } = qnxResponse
 const { jwtSign, jwtVerify, jweEncrypt, jweDecrypt, generateAuthToken, decryptAuthToken, toPKCS8Secret, toSPKISecret, toSymmetricSecret } = qnxCrypto
 
@@ -61,12 +61,28 @@ describe('build-api-response matches a real Express server (B5, B11)', () => {
         ['success with an array', { type: 'success', data: [1, 2] }, asyncValidatorHandler(async () => [1, 2])],
         ['success, message only', { type: 'success', message: 'Deleted.' }, asyncValidatorHandler(async () => qnxResponse.initializeApiResponse().setMessage('Deleted.'))],
         ['success with 201', { type: 'success', data: { id: 1 }, statusCode: 201 }, asyncValidatorHandler(async () => qnxResponse.ApiResponse.getInstance().setStatusCode(201).setData({ id: 1 }))],
-        ['validation-error', { type: 'validation-error', errors: { email: ['bad', 'worse'], name: ['short'] } }, throwing(new ValidationError('x', { errRes: { errors: { email: ['bad', 'worse'], name: ['short'] } } }))],
-        ['validation-error, no fields', { type: 'validation-error', errors: {} }, throwing(new ValidationError('x', { errRes: { errors: {} } }))],
+        ['validation-error', { type: 'validation-error', errors: { email: ['bad', 'worse'], name: ['short'] } }, throwing(new ValidationError('x', { errors: { email: ['bad', 'worse'], name: ['short'] } }))],
+        ['validation-error, no fields', { type: 'validation-error', errors: {} }, throwing(new ValidationError('Validation failed', { errors: {} }))],
         ['invalid-value', { type: 'invalid-value', field: 'email', error: 'bad' }, throwing(new InvalidValueError('bad', { key: 'email' }))],
-        ['custom-error', { type: 'custom-error', error: 'Conflict', statusCode: 409 }, throwing(new ApiError('Conflict', 409))],
-        ['custom-error with fields', { type: 'custom-error', error: 'Conflict', statusCode: 409, errors: { email: ['taken'] } }, throwing(new ApiError('Conflict', 409, { errRes: { errors: { email: ['taken'] } } }))],
-        ['unauthenticated', { type: 'unauthenticated' }, throwing(new UnauthenticatedUserError('Custom text'))]
+        ['custom-error', { type: 'custom-error', error: 'Conflict', statusCode: 409 }, throwing(new ApiError('Conflict', { status: 409 }))],
+        ['custom-error with fields', { type: 'custom-error', error: 'Conflict', statusCode: 409, errors: { email: ['taken'] } }, throwing(new ApiError('Conflict', { status: 409, errors: { email: ['taken'] } }))],
+        ['unauthenticated', { type: 'unauthenticated', error: 'Custom text' }, throwing(new UnauthenticatedUserError('Custom text'))],
+        [
+            'validation-error, new errors option',
+            { type: 'validation-error', errors: { email: ['bad'] } },
+            throwing(new ValidationError('x', { errors: { email: ['bad'] } }))
+        ],
+        [
+            'custom-error from a subclass',
+            { type: 'custom-error', error: 'Store not found.', statusCode: 404 },
+            throwing(
+                new (class NotFoundError extends ApiError {
+                    constructor() {
+                        super('Store not found.', { status: 404 })
+                    }
+                })()
+            )
+        ]
     ]
 
     it.each(cases)('%s', async (_name, args, handler) => {
@@ -77,7 +93,7 @@ describe('build-api-response matches a real Express server (B5, B11)', () => {
         expect({ statusCode: preview.statusCode, body: preview.body }).toEqual({ statusCode: real.status, body: real.json })
     })
 
-    it('server-error warns about the leak and shows the safe alternative', async () => {
+    it('server-error shows the default body, which hides the error, and the ServerError body', async () => {
         const app = await serve((server) => {
             server.get('/plain', throwing(new Error('boom')))
             server.get('/safe', throwing(new ServerError('boom')))
@@ -87,14 +103,16 @@ describe('build-api-response matches a real Express server (B5, B11)', () => {
         const safe = await app.request('GET', '/safe')
         await app.close()
 
-        const { serverError } = plain.json as { serverError: { stack: string } }
-        expect(serverError.stack).toContain('Error: boom')
-        expect(preview.statusCode).toBe(plain.status)
-        expect(preview.body.serverError).toMatchObject({ name: 'Error', message: 'boom' })
-        expect(preview.warning).toMatch(/stack trace/)
-        expect(preview.saferAlternative).toMatchObject({ statusCode: safe.status, body: safe.json })
+        expect(plain.json).toEqual({
+            message: 'Something went wrong. Please try again.',
+            error: 'Something went wrong. Please try again.',
+            errorCode: 'server_error'
+        })
+        expect(preview).toMatchObject({ statusCode: plain.status, body: plain.json })
+        expect(preview.notes.join(' ')).toMatch(/exposeServerError: true/)
+        expect(preview.withYourMessage).toMatchObject({ statusCode: safe.status, body: safe.json })
         // The server's own paths must not appear in a preview.
-        expect(JSON.stringify(preview.body)).not.toContain(REPO_ROOT)
+        expect(JSON.stringify(preview)).not.toContain(REPO_ROOT)
     })
 
     it.each([
@@ -109,17 +127,10 @@ describe('build-api-response matches a real Express server (B5, B11)', () => {
         expect(isError).toBe(true)
     })
 
-    it('a status the tool rejects really does fail in Express', async () => {
-        const app = await serve((server) => {
-            server.get('/route', throwing(new ApiError('x', 9999)))
-            // eslint-disable-next-line @typescript-eslint/no-unused-vars -- Express needs all four parameters
-            server.use((_err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-                res.status(500).json({ reachedAppHandler: true })
-            })
-        })
-        const real = await app.request('GET', '/route')
-        await app.close()
-        expect(real.json).toEqual({ reachedAppHandler: true })
+    it('a status the tool rejects is one the real classes reject', () => {
+        expect(() => new ApiError('x', { status: 9999 })).toThrow(RangeError)
+        expect(() => new ApiError('x', { status: 302 })).toThrow(RangeError)
+        expect(() => qnxResponse.initializeApiResponse().setStatusCode(9999)).toThrow(RangeError)
     })
 })
 
@@ -130,9 +141,11 @@ describe('build-api-error matches the real classes (B9, B12)', () => {
             message: 'Validation failed',
             fields: [{ field: 'email', message: 'bad' }, { field: 'email', message: 'worse' }, { field: 'name', message: 'short' }]
         })).json()
-        const real = ApiResponseErrorsValue.getInstance().addError('email', 'bad').addError('email', 'worse').addError('name', 'short').getErrors()
-        expect(output.errorResponse.errors).toEqual(real)
-        expect(output.httpResponse).toEqual({ statusCode: 400, body: { errors: real, error: 'bad' } })
+        const real = new ValidationError('Validation failed', {
+            errors: { email: ['bad', 'worse'], name: ['short'] }
+        }).errors
+        expect(output.errors).toEqual(real)
+        expect(output.httpResponse).toEqual({ statusCode: 400, body: { message: 'bad', error: 'bad', errorCode: 'validation_failed', errors: real } })
     })
 
     it('uses the message given to InvalidValueError, and says so if a field message is ignored', async () => {
@@ -143,7 +156,7 @@ describe('build-api-error matches the real classes (B9, B12)', () => {
         })).json()
         const real = new InvalidValueError('bad', { key: 'email' })
         expect(output.message).toBe(real.message)
-        expect(output.errorResponse).toEqual(real.getErrorResponse())
+        expect(output.errors).toEqual(real.errors)
         expect(output.notes.join()).toContain('ignored')
     })
 
@@ -157,15 +170,17 @@ describe('build-api-error matches the real classes (B9, B12)', () => {
         expect((await callTool('build-api-error', { errorClass: 'ServerError', message: 'x', fields: [{ field: 'a', message: 'y' }] })).isError).toBe(true)
     })
 
-    it('shows that UnauthenticatedUserError discards its message', async () => {
+    it('shows that UnauthenticatedUserError sends its message', async () => {
         const output = (await callTool('build-api-error', { errorClass: 'UnauthenticatedUserError', message: 'Session expired' })).json()
-        expect(output.httpResponse).toEqual({ statusCode: 401, body: { errorCode: 'unauthenticated', message: 'Unauthenticated' } })
-        expect(output.notes.join()).toContain('isn\'t sent')
+        expect(output.httpResponse).toEqual({ statusCode: 401, body: { errorCode: 'unauthenticated',
+                error: 'Session expired',
+                message: 'Session expired' } })
+        expect(output.notes.join()).toContain('is sent')
     })
 
     it('supports ApiError with a status code', async () => {
         const output = (await callTool('build-api-error', { errorClass: 'ApiError', message: 'Conflict', statusCode: 409 })).json()
-        expect(output.httpResponse).toEqual({ statusCode: 409, body: { message: 'Conflict' } })
+        expect(output.httpResponse).toEqual({ statusCode: 409, body: { message: 'Conflict', error: 'Conflict', errorCode: 'conflict' } })
         expect((await callTool('build-api-error', { errorClass: 'ApiError', message: 'x' })).isError).toBe(true)
     })
 })
@@ -194,7 +209,7 @@ describe('build-crypto-snippet output runs (B6, B13, B14)', () => {
         const verifySnippet = await generate({ operation: 'jwt-verify', keyType: 'symmetric', alg })
         await withEnv(env, async () => {
             const token = await runSnippet(signSnippet, modules, {}, 'return token')
-            const payload = await runSnippet(verifySnippet, modules, { token }, 'return payload') as Record<string, unknown>
+            const payload = (await runSnippet(verifySnippet, modules, { token }, 'return payload')) as Record<string, unknown>
             expect(jose.decodeProtectedHeader(token as string).alg).toBe(alg)
             expect(payload).toMatchObject({ a: 1, sub: 's', iss: 'i', jti: 'j' })
             expect(payload.exp).toBeTypeOf('number')
@@ -257,7 +272,7 @@ describe('build-crypto-snippet output runs (B6, B13, B14)', () => {
         const generateSnippet = await generate({ operation: 'auth-token-generate', subject: 'user-1' })
         const decryptSnippet = await generate({ operation: 'auth-token-decrypt' })
         await withEnv({ JWT_PRIVATE_KEY: ec.privateKey, JWT_PUBLIC_KEY: ec.publicKey, JWE_PUBLIC_KEY: ecJwe.publicKey, JWE_PRIVATE_KEY: ecJwe.privateKey }, async () => {
-            const { token } = await runSnippet(generateSnippet, modules, {}, 'return { token, dbToken }') as { token: string }
+            const { token } = (await runSnippet(generateSnippet, modules, {}, 'return { token, dbToken }')) as { token: string }
             const decoded = decryptSnippet.replace('const payload =', 'var payload =').replace('const userId =', 'var userId =')
             expect(await runSnippet(decoded, modules, { token }, 'return userId')).toBe('user-1')
         })
@@ -316,7 +331,7 @@ describe('build-crypto-snippet output runs (B6, B13, B14)', () => {
             const inputs = String(input.operation).endsWith('verify') || String(input.operation).endsWith('token-decrypt')
                 ? 'declare const token: string\n'
                 : input.operation === 'jwe-decrypt' ? 'declare const jwe: string\n' : ''
-            snippets[name] = inputs + await generate(input)
+            snippets[name] = inputs + (await generate(input))
         }
         expect(compileStrict(snippets, REPO_ROOT)).toEqual([])
     }, 120_000)
@@ -325,7 +340,7 @@ describe('build-crypto-snippet output runs (B6, B13, B14)', () => {
 describe('crypto docs (B14, B15, B17)', () => {
     it('install commands name every peer dependency', async () => {
         expect((await callTool('get-crypto-docs', { topic: 'overview' })).text).toContain('npm install @qnx/crypto jose uuid')
-        expect((await callTool('get-response-docs', { pattern: 'install' })).text).toContain('npm install @qnx/response @qnx/errors express zod@4')
+        expect((await callTool('get-response-docs', { pattern: 'install' })).text).toContain('npm install @qnx/response @qnx/errors express')
         expect((await callTool('get-error-class-docs', { errorClass: 'install' })).text).toContain('npm install @qnx/errors')
         expect((await callTool('get-client-docs', { topic: 'install' })).text).toContain('npm install @qnx/client')
     })
@@ -377,67 +392,85 @@ describe('crypto docs (B14, B15, B17)', () => {
 
 describe('@qnx/client guidance classifies every real response (B3)', () => {
     let app: Awaited<ReturnType<typeof serve>>
-    let apiRequest: (path: string, init?: RequestInit) => Promise<Record<string, unknown>>
+    type Settled = Record<string, unknown> & { ok: boolean }
+    let request: (path: string, init?: RequestInit) => Promise<Settled>
 
     beforeAll(async () => {
-        const { ApiResponse: _unused, ...responseModule } = qnxResponse
-        void _unused
         app = await serve((server) => {
             const handler = asyncValidatorHandler
             server.get('/data', handler(async () => ({ id: 1 })))
-            server.delete('/delete', handler(async () => responseModule.initializeApiResponse().setMessage('Deleted.')))
+            server.delete('/delete', handler(async () => qnxResponse.initializeApiResponse().setMessage('Deleted.')))
             server.get('/validation', handler(async () => { throw new InvalidValueError('Bad email.', { key: 'email' }) }))
             server.get('/unauth', handler(async () => { throw new UnauthenticatedUserError('x') }))
-            server.get('/conflict', handler(async () => { throw new ApiError('Conflict.', 409) }))
+            server.get('/conflict', handler(async () => { throw new ApiError('Conflict.', { status: 409 }) }))
             server.get('/server', handler(async () => { throw new ServerError('Safe message.') }))
             server.get('/unexpected', handler(async () => { throw new Error('secret detail') }))
             server.get('/void', handler(async () => undefined))
+            server.get('/html', (_req, res) => { res.status(502).type('html').send('<h1>Bad gateway</h1>') })
             server.post('/needs-body', handler(async (req) => z.object({ name: z.string() }).parse(req.body)))
         })
-        for (const docs of [
-            (await callTool('get-client-docs', { topic: 'handling-responses' })).text,
-            (await callTool('get-guide', { topic: 'server-and-client' })).text
-        ]) {
-            const helper = fencedBlocks(docs, 'ts')[0]
-            apiRequest = await runSnippet(
-                helper,
-                { '@qnx/client': qnxClient as unknown as Record<string, unknown> },
-                { fetch: (path: string, init?: RequestInit) => fetch(app.base + path, init) },
-                'return apiRequest'
-            ) as typeof apiRequest
-        }
+        const fetchFromApp = (path: string, init?: RequestInit) => fetch(app.base + path, init)
+        // The docs' helper, then the guide's: the last one assigned is what the tests run.
+        const docsHelper = fencedBlocks((await callTool('get-client-docs', { topic: 'handling-responses' })).text, 'ts')[0]
+        type Read = qnxClient.ApiSuccessResponse<unknown> | qnxClient.ApiErrorResponse
+        const docsRequest = (await runSnippet(docsHelper, { '@qnx/client': qnxClient as unknown as Record<string, unknown> }, { fetch: fetchFromApp }, 'return apiRequest')) as (path: string, init?: RequestInit) => Promise<Read>
+        expect(await docsRequest('/data')).toEqual(new qnxClient.ApiSuccessResponse({ data: { id: 1 } }))
+
+        const guideHelper = fencedBlocks((await callTool('get-guide', { topic: 'server-and-client' })).text, 'ts')[0]
+        const apiRequest = (await runSnippet(
+            guideHelper,
+            { '@qnx/client': qnxClient as unknown as Record<string, unknown> },
+            { fetch: fetchFromApp },
+            'return apiRequest'
+        )) as typeof docsRequest
+        // What the guide's caller sees: the getters of the class it got, or what was thrown.
+        request = (path, init) =>
+            apiRequest(path, init).then(
+                (result) =>
+                    result instanceof qnxClient.ApiErrorResponse
+                        ? { ok: false, code: result.getErrorCode(), message: result.getError(), errors: result.getErrors() }
+                        : { ok: true, data: result.getData(), message: result.getMessage() },
+                (thrown: unknown) => ({ ok: false, thrown: String(thrown) })
+            )
     })
 
     afterAll(() => app.close())
 
     it.each([
         ['/data', 'GET', { ok: true, data: { id: 1 } }],
-        ['/delete', 'DELETE', { ok: true, message: 'Deleted.' }],
-        ['/validation', 'GET', { ok: false, status: 400, message: 'Bad email.', fieldErrors: { email: ['Bad email.'] } }],
-        ['/unauth', 'GET', { ok: false, status: 401, message: 'Unauthenticated', errorCode: 'unauthenticated' }],
-        ['/conflict', 'GET', { ok: false, status: 409, message: 'Conflict.' }],
-        ['/server', 'GET', { ok: false, status: 500, message: 'Safe message.' }],
-        ['/unexpected', 'GET', { ok: false, status: 500, message: 'Something went wrong.' }],
-        ['/void', 'GET', { ok: false, status: 404, message: 'Something went wrong.' }]
+        ['/delete', 'DELETE', { ok: true, message: 'Deleted.', data: undefined }],
+        ['/validation', 'GET', { ok: false, code: 'validation_failed', message: 'Bad email.', errors: { email: ['Bad email.'] } }],
+        ['/unauth', 'GET', { ok: false, code: 'unauthenticated', message: 'x', errors: {} }],
+        ['/conflict', 'GET', { ok: false, code: 'conflict', message: 'Conflict.' }],
+        ['/server', 'GET', { ok: false, code: 'server_error', message: 'Safe message.' }],
+        ['/unexpected', 'GET', { ok: false, code: 'server_error', message: 'Something went wrong. Please try again.' }],
+        ['/void', 'GET', { ok: true, data: undefined }],
+        // As the guide says: res.json() throws for a proxy's HTML page.
+        ['/html', 'GET', { ok: false, thrown: expect.stringMatching(/^SyntaxError/) }]
     ])('%s', async (path, method, expected) => {
-        expect(await apiRequest(path, { method })).toMatchObject(expected)
+        expect(await request(path, { method })).toMatchObject(expected)
     })
 
     it('sends the Content-Type a JSON route needs', async () => {
-        const result = await apiRequest('/needs-body', { method: 'POST', body: JSON.stringify({ name: 'a' }) })
+        const result = await request('/needs-body', { method: 'POST', body: JSON.stringify({ name: 'a' }) })
         expect(result).toMatchObject({ ok: true, data: { name: 'a' } })
     })
 
-    it('the documented table is what really happens, and no doc recommends the old checks', async () => {
-        const raw = async (path: string) => (await fetch(app.base + path)).json()
-        const res = (body: unknown) => new qnxClient.ApiResponse(body as qnxClient.ApiResponseValue)
-        for (const path of ['/unauth', '/conflict', '/server', '/unexpected']) {
-            expect(res(await raw(path)).getError(), path).toBeUndefined()
-        }
+    it('no doc recommends the 0.x checks, and POST examples send Content-Type', async () => {
         const docs = (await callTool('get-client-docs', { topic: 'all' })).text
-        expect(docs).not.toContain('always defined')
-        expect(fencedBlocks(docs, 'ts').join()).not.toMatch(/if \(!raw\.data\)|if \(res\.getError\(\)\)/)
-        expect(fencedBlocks(docs, 'ts').filter((block) => block.includes('method: \'POST\'')).every((block) => block.includes('Content-Type'))).toBe(true)
+        expect(fencedBlocks(docs, 'ts').join()).not.toMatch(/if \(!raw\.data\)|if \([\w.]*getError\(\)\)/)
+        expect(fencedBlocks(docs, 'ts').filter((block) => block.includes("method: 'POST'")).every((block) => block.includes('Content-Type'))).toBe(true)
+    })
+
+    it('build-client-response runs the real classes', async () => {
+        expect((await callTool('build-client-response', { body: { data: 1, message: 'Created.' } })).json()).toMatchObject({
+            class: 'ApiSuccessResponse',
+            result: { getData: 1, getMessage: 'Created.' }
+        })
+        expect((await callTool('build-client-response', { body: { message: 'No.', error: 'No.', errorCode: 'not_found' } })).json()).toMatchObject({
+            class: 'ApiErrorResponse',
+            result: { getError: 'No.', getErrorCode: 'not_found', getErrors: {} }
+        })
     })
 })
 
@@ -528,8 +561,7 @@ describe('guides compile under tsc --strict', () => {
         }
         const docs = (await callTool('get-client-docs', { topic: 'handling-responses' })).text
         blocks.handling = fencedBlocks(docs)[0]
-        const safeHandler = fencedBlocks((await callTool('get-response-docs', { pattern: 'server-error' })).text, 'typescript')[0]
-        blocks.safeHandler = safeHandler
+        blocks.serverErrorSetup = fencedBlocks((await callTool('get-response-docs', { pattern: 'server-error' })).text, 'typescript')[0]
         expect(compileStrict(blocks, REPO_ROOT)).toEqual([])
     }, 120_000)
 })
@@ -586,7 +618,10 @@ describe('transform-to-async-handler keeps behaviour (B4)', () => {
         expect(before.status).toBe(404)
         expect(after.status).toBe(404)
         expect(before.json).toEqual({ error: 'Not found' })
-        expect(after.json).toEqual({ message: 'Not found' })
+        expect(after.json).toEqual({ message: 'Not found',
+            error: 'Not found',
+            errorCode: 'not_found'
+        })
         expect(text).toContain('404 body')
     })
 
@@ -642,9 +677,11 @@ describe('transform-to-async-handler keeps behaviour (B4)', () => {
     })
 })` })).text
 
-        expect(created).toContain('ApiResponse.getInstance().setStatusCode(201).setData(order).setMessage(\'Order placed.\')')
+        expect(created).toContain(
+            "ApiResponse.getInstance().setStatusCode(201).setData(order).setMessage('Order placed.')"
+        )
         expect(created).toContain('`callback-try-catch`')
-        expect(notFound).toContain('throw new ApiError(\'No such order\', 404)')
+        expect(notFound).toContain("throw new ApiError('No such order', { status: 404 })")
         expect(notFound).toContain('initializeApiResponse().setData(order)')
         expect(notFound).toContain('`promise-chain`')
         expect(created).not.toEqual(notFound)
@@ -657,7 +694,7 @@ describe('transform-to-async-handler keeps behaviour (B4)', () => {
         const conversions = analyzeLegacyRoute(`res.status(401).json({ error: 'Nope' }); res.status(422).json({ error: 'Bad' }); res.json({ users }); res.sendStatus(204)`).conversions
         expect(conversions.map(({ becomes }) => becomes)).toEqual([
             `throw new UnauthenticatedUserError('Nope')`,
-            `throw new InvalidValueError('Bad', { key: 'fieldName' })`,
+            `throw new ApiError('Bad', { status: 422, errors: { fieldName: ['Bad'] } })`,
             'return initializeApiResponse().setData({ users })',
             `return ApiResponse.getInstance().setStatusCode(204).setMessage('...')`
         ])
@@ -675,17 +712,17 @@ describe('get-guide code runs against the real packages', () => {
 
     it('crud-api responds as its table says', async () => {
         const [code] = fencedBlocks((await callTool('get-guide', { topic: 'crud-api' })).text)
-        const guideApp = await runSnippet(code, modules, {}, 'return app') as express.Express
+        const guideApp = (await runSnippet(code, modules, {}, 'return app')) as express.Express
         const server = await serve((app) => app.use(guideApp))
 
         expect((await server.request('GET', '/items')).json).toEqual({ data: [{ id: 1, name: 'First' }] })
-        expect(await server.request('GET', '/items/99')).toMatchObject({ status: 404, json: { message: 'Item not found.' } })
+        expect(await server.request('GET', '/items/99')).toMatchObject({ status: 404, json: { message: 'Item not found.', errorCode: 'not_found' } })
         expect(await server.request('POST', '/items', { name: 'New' })).toMatchObject({ status: 201, json: { data: { id: 2, name: 'New' }, message: 'Created.' } })
         const invalid = await server.request('POST', '/items', { name: '' })
         expect(invalid.status).toBe(400)
         expect(invalid.json).toHaveProperty('errors.name')
         expect(await server.request('PUT', '/items/1', { name: 'Renamed' })).toMatchObject({ status: 200, json: { data: { id: 1, name: 'Renamed' } } })
-        expect(await server.request('DELETE', '/items/1')).toMatchObject({ status: 200, json: { message: 'Deleted.' } })
+        expect((await server.request('DELETE', '/items/1')).status).toBe(204)
         await server.close()
     })
 
@@ -695,9 +732,9 @@ describe('get-guide code runs against the real packages', () => {
         Object.assign(process.env, { JWT_PRIVATE_KEY: jwt.privateKey, JWT_PUBLIC_KEY: jwt.publicKey, JWE_PUBLIC_KEY: jwe.publicKey, JWE_PRIVATE_KEY: jwe.privateKey })
         // Keys are cached after first use, so this has to be the suite's first auth token with these keys.
         const [code] = fencedBlocks((await callTool('get-guide', { topic: 'auth-session' })).text)
-        const { router, sessions } = await runSnippet(code, modules, {
+        const { router, sessions } = (await runSnippet(code, modules, {
             checkCredentials: async () => ({ id: 42 })
-        }, 'return { router, sessions }') as { router: express.Router; sessions: Map<string, { expiresAt: number }> }
+        }, 'return { router, sessions }')) as { router: express.Router; sessions: Map<string, { expiresAt: number }> }
 
         const server = await serve((app) => app.use(router))
         const authed = (token: string, path: string, method = 'GET') => fetch(server.base + path, { method, headers: { Authorization: `Bearer ${token}` } })
@@ -705,7 +742,7 @@ describe('get-guide code runs against the real packages', () => {
         const login = await server.request('POST', '/login', { user: 'a', password: 'b' })
         const { token } = (login.json as { data: { token: string } }).data
         expect(login.status).toBe(200)
-        expect((await (await authed(token, '/me')).json())).toEqual({ data: { userId: '42' } })
+        expect(await (await authed(token, '/me')).json()).toEqual({ data: { userId: '42' } })
         expect((await server.request('GET', '/me')).status).toBe(401)
         expect((await authed('garbage', '/me')).status).toBe(401)
 
@@ -719,32 +756,68 @@ describe('get-guide code runs against the real packages', () => {
         await server.close()
     })
 
-    it('safeHandler keeps details on the server and lets client errors through', async () => {
+    it('the server-error setup keeps details on the server, maps database errors and lets client errors through', async () => {
         const docs = (await callTool('get-response-docs', { pattern: 'server-error' })).text
         const [code] = fencedBlocks(docs, 'typescript')
         const logged: unknown[][] = []
-        const safeHandler = await runSnippet(code, {
-            '@qnx/response': { ...qnxResponse, setCallback: () => undefined } as unknown as Record<string, unknown>,
+        try {
+            await runSnippet(code, {
+            '@qnx/response': qnxResponse as unknown as Record<string, unknown>,
             '@qnx/errors': qnxErrors as unknown as Record<string, unknown>,
-            '@qnx/winston': { logger: { error: (...args: unknown[]) => logged.push(args) } },
-            zod: { ZodError: z.ZodError },
-            express: {}
-        }, {}, 'return safeHandler') as (route: () => Promise<unknown>) => express.RequestHandler
+            '@qnx/winston': { logServerError: (...args: unknown[]) => logged.push(args) }
+                },
+                {}
+            )
 
-        const server = await serve((app) => {
-            app.get('/unexpected', safeHandler(async () => { throw new Error('password=hunter2') }))
-            app.get('/conflict', safeHandler(async () => { throw new ApiError('Conflict.', 409) }))
-            app.get('/zod', safeHandler(async () => z.string().parse(1)))
-            app.get('/ok', safeHandler(async () => ({ id: 1 })))
+            const uniqueViolation = Object.assign(new Error('Failed query'), {
+                cause: { code: '23505', constraint_name: 'users_email_unique' }
+            })
+            const server = await serve((app) => {
+            app.use(express.json())
+                app.get('/unexpected',
+                    asyncValidatorHandler(async () => { throw new Error('password=hunter2') }))
+            app.get('/duplicate',
+                    asyncValidatorHandler(async () => {
+                        throw uniqueViolation
+                    })
+                )
+                app.get(
+                    '/conflict',
+                    asyncValidatorHandler(async () => { throw new ApiError('Conflict.', { status: 409 }) }))
+            app.get('/zod',
+                    asyncValidatorHandler(async () => z.string().parse(1)))
+            app.post('/json',
+                    asyncValidatorHandler(async (req) => req.body))
+                app.use(qnxResponse.apiErrorHandler)
         })
         const unexpected = await server.request('GET', '/unexpected')
-        expect(unexpected).toMatchObject({ status: 500, json: { message: 'Internal server error' } })
+        expect(unexpected).toMatchObject({ status: 500, json: { message: 'Something went wrong. Please try again.' } })
         expect(unexpected.text).not.toContain('hunter2')
-        expect(logged).toHaveLength(1)
-        expect(await server.request('GET', '/conflict')).toMatchObject({ status: 409, json: { message: 'Conflict.' } })
+            await new Promise((done) => setTimeout(done, 10))
+            expect(logged).toHaveLength(1)
+        expect(String(logged[0][0])).toContain('password=hunter2')
+        expect(logged[0][1]).toMatchObject({ method: 'GET', originalUrl: '/unexpected' })
+            expect(await server.request('GET', '/duplicate')).toMatchObject({ status: 409, json: { message: 'An account with this email already exists.' } })
+        expect(await server.request('GET', '/conflict')).toMatchObject({
+                status: 409,
+                json: { message: 'Conflict.' }
+            })
         expect((await server.request('GET', '/zod')).status).toBe(400)
-        expect((await server.request('GET', '/ok')).json).toEqual({ data: { id: 1 } })
-        await server.close()
+            const malformed = await fetch(`${server.base}/json`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: '{'
+            })
+            expect(malformed.status).toBe(400)
+            await server.close()
+    } finally {
+            qnxResponse.setResponseOptions({
+                exposeServerError: true,
+                onServerError: null,
+                mapError: null,
+                serverErrorMessage: 'Internal Server Error'
+            })
+        }
     })
 
     it('rejects unknown guides, and scopes the list', async () => {
@@ -755,25 +828,32 @@ describe('get-guide code runs against the real packages', () => {
 })
 
 describe('@qnx/response docs state real behaviour (B5, B8, B16)', () => {
-    it('states the real 401 default', async () => {
-        expect(qnxErrors.errorCodes.UNAUTHENTICATED_USER_ERROR_CODE).toBe(401)
+    it('states the real 401 status', async () => {
+        expect(new UnauthenticatedUserError().status).toBe(401)
         const text = (await callTool('get-response-docs', { pattern: 'unauthenticated' })).text
-        expect(text).toContain('default 401')
+        expect(text).toContain('401')
         expect(text).not.toContain('default 500')
     })
 
-    it('explains the HTML 404 from a handler returning nothing, which is real', async () => {
-        const server = await serve((app) => app.delete('/x', asyncValidatorHandler(async () => undefined)))
+    it('explains the 204 from a route returning nothing, and that use() middleware continues', async () => {
+        const server = await serve((app) => {
+            app.use(asyncValidatorHandler(async () => undefined))
+            app.delete('/x', asyncValidatorHandler(async () => undefined))
+        })
         const real = await server.request('DELETE', '/x')
         await server.close()
-        expect(real.status).toBe(404)
-        expect(real.text).toContain('Cannot DELETE /x')
-        expect((await callTool('get-response-docs', { pattern: 'handler-return-values' })).text).toContain('HTML 404')
+        expect(real.status).toBe(204)
+        expect(real.text).toBe('')
+        const text = (await callTool('get-response-docs', { pattern: 'handler-return-values' })).text
+        expect(text).toContain('204')
+        expect(text).toMatch(/app\.use\(\)/)
     })
 
     it('warns about the stack trace and explains the choices', async () => {
         const text = (await callTool('get-response-docs', { pattern: 'server-error' })).text
-        for (const expected of ['setCallback', 'ServerError', 'stack trace', 'safeHandler']) expect(text).toContain(expected)
+        for (const expected of ['setResponseOptions', 'exposeServerError', 'mapError', 'apiErrorHandler',
+            'ServerError',
+            'stack trace']) expect(text).toContain(expected)
     })
 
     it('has an all option that covers every pattern', async () => {
@@ -783,10 +863,11 @@ describe('@qnx/response docs state real behaviour (B5, B8, B16)', () => {
         }
     })
 
-    it('states what setError really does', async () => {
-        const real = ApiResponseErrorsValue.getInstance().setError('a', '1').setError('b', '2').getErrors()
-        expect(real).toEqual({ b: ['2'] })
-        expect((await callTool('get-error-class-docs', { errorClass: 'ApiResponseErrorsValue' })).text).toMatch(/Replaces everything/)
+    it('documents the ApiResponseErrorsValue removal with a migration', async () => {
+        expect('ApiResponseErrorsValue' in qnxErrors).toBe(false)
+        const text = (await callTool('get-error-class-docs', { errorClass: 'ApiResponseErrorsValue' })).text
+        expect(text).toContain('removed in 1.0')
+        expect(text).toContain('Record<string, string[]>')
     })
 
     it('imports what its auth example uses', async () => {
@@ -817,7 +898,9 @@ describe('diagnose-error recognises what the libraries really throw', () => {
         try {
             await run()
         } catch (error) {
-            const { name, message, code } = error as { name: string; message: string; code?: string }
+            const { name, message, code } = error as { name: string
+                message: string
+                code?: string }
             return `${name}${code ? ` [${code}]` : ''}: ${message}`
         }
         throw new Error('Expected this to fail')
@@ -850,24 +933,9 @@ describe('diagnose-error recognises what the libraries really throw', () => {
         }],
         ['malformed-token', () => jwtVerify('garbage', secret)],
         ['malformed-token', async () => jweDecrypt('garbage', await toPKCS8Secret(privateKey, 'ECDH-ES+A128KW'))],
-        ['handler-not-a-function', async () => {
-            const server = await serve((app) => app.get('/x', asyncValidatorHandler(undefined as never)))
-            const { text } = await server.request('GET', '/x')
-            await server.close()
-            throw new Error(text)
-        }],
-        ['invalid-status-code', async () => {
-            const server = await serve((app) => {
-                app.get('/x', asyncValidatorHandler(async () => { throw new ApiError('x', 9999) }))
-                // eslint-disable-next-line @typescript-eslint/no-unused-vars -- Express needs all four parameters
-                app.use((err: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-                    res.status(500).json({ error: `${err.name}: ${err.message}` })
-                })
-            })
-            const { json } = await server.request('GET', '/x')
-            await server.close()
-            throw new Error((json as { error: string }).error)
-        }]
+        ['handler-not-a-function', () => asyncValidatorHandler(undefined as never)],
+        ['invalid-status-code', () => new ApiError('x', { status: 9999 })],
+        ['invalid-status-code', () => qnxResponse.initializeApiResponse().setStatusCode(9999)]
     ]
 
     it.each(reproductions)('%s', async (id, run) => {
@@ -912,9 +980,9 @@ describe('diagnose-error recognises what the libraries really throw', () => {
         'TypeError [ERR_INVALID_CHAR]: Invalid character in header content ["x-test"]',
         `Error: Cannot find module './routes/users'`,
         'SyntaxError: Unexpected token } in JSON at position 12',
-        'TypeError: Cannot read properties of undefined (reading \'map\')',
+        "TypeError: Cannot read properties of undefined (reading 'map')",
         'MongoServerError: E11000 duplicate key error collection'
-    ])('says it does not know %s, and doesn\'t guess', async (error) => {
+    ])("says it does not know %s, and doesn't guess", async (error) => {
         const { text, isError } = await callTool('diagnose-error', { error })
         expect(isError).toBe(false)
         expect(text).toContain('No known match')
@@ -963,12 +1031,12 @@ describe('search-docs answers real questions', () => {
         ['troubleshooting', 'get-crypto-docs'],
         ['openssl generate keys', 'get-crypto-docs { "topic": "setup" }'],
         ['session expiry', ''],
-        ['setCallback', 'get-response-docs'],
+        ['onServerError', 'get-response-docs'],
         ['ExecuteFun', '@qnx/response'],
         ['stack trace reaches client', 'server-error'],
         ['why does my DELETE handler return 404', 'handler-return-values'],
         ['log an error with its stack', 'logging-errors'],
-        ['change validation status code to 422', 'setErrorCodes'],
+        ['change validation status code to 422', 'Status codes are fixed'],
         ['Content-Type', ''],
         ['refresh token expired', ''],
         ['file rotation retention', 'get-file-logger-docs'],
@@ -1013,22 +1081,27 @@ describe('review-code finds real mistakes without flagging correct code', () => 
         ['plain-error-reaches-client', `router.get('/x', asyncValidatorHandler(async () => {\n    throw new Error('db password wrong')\n}))`],
         ['deprecated-response-helper', `throwInvalidValueApiResponse('a', 'b')`],
         ['route-without-async-handler', `import { asyncValidatorHandler } from '@qnx/response'\nrouter.get('/x', (req, res) => { res.json({}) })`],
-        ['unauthenticated-message-not-sent', `throw new UnauthenticatedUserError('Session expired')`],
-        ['set-error-replaces-others', `ApiResponseErrorsValue.getInstance().setError('a', '1').setError('b', '2')`],
+        ['removed-errors-api', `ApiResponseErrorsValue.getInstance().addError('a', '1')`],
+        ['removed-errors-api', `setErrorCodes({ VALIDATION_ERROR_CODE: 422 })`],
+        [
+            'deprecated-response-helper',
+            `router.get('/x', asyncValidatorHandler(async () => serverErrorApiResponse('x')))`
+        ],
+        ['deprecated-response-helper', `initializeApiResponse().setCallback(() => {})`],
         ['client-get-error-check', `if (res.getError()) { show() }`],
         ['client-missing-data-check', `if (!raw.data) { show() }`],
         ['fetch-without-content-type', `await fetch('/x', { method: 'POST', body: JSON.stringify(payload) })`],
-        ['error-nested-in-log-metadata', `logger.error('Failed', { error: err })`],
-        ['error-nested-in-log-metadata', `logger.error('Failed', { error })`],
-        ['error-nested-in-log-metadata', `logger.error('Failed', { retries: 3, error: err })`],
-        ['error-as-only-log-argument', `logger.error(err)`],
+        ['on-server-error-logs-by-hand', `setResponseOptions({\n    onServerError: (error, req) => {\n        logger.error('Unhandled', error)\n    }\n})`],
+        ['on-server-error-logs-by-hand', `setResponseOptions({ onServerError: (err) => logger.error(err) })`],
+        ['log-and-rethrow', `try {\n    await work()\n} catch (err) {\n    logger.error('Work failed', err)\n    throw err\n}`],
+        ['log-and-rethrow', `try { await work() } catch (error) { logger.error('Failed', { error, id }); throw error }`],
         ['silly-never-written', `logger.silly('x')`],
         ['symmetric-sign-without-alg', `const secret = toSymmetricSecret(env)\nawait jwtSign({}, secret)`],
         ['asymmetric-sign-without-alg', `const key = await toPKCS8Secret(pem, 'RS256')\nawait jwtSign({}, key)`],
         ['jwt-without-expiry', `await jwtSign({}, key)`],
         ['hardcoded-secret', `toSymmetricSecret('my-secret-string')`],
         ['auth-token-without-expiry', `const { token, dbToken } = await generateAuthToken(id)\nawait db.save(dbToken)`],
-        ['console-log-error-message', 'consoleLog(`Failed: ${err.message}`, { type: \'error\' })']
+        ['console-log-error-message', "consoleLog(`Failed: ${err.message}`, { type: 'error' })"]
     ])('%s', async (rule, code) => {
         expect(await rules(code)).toContain(rule)
     })
@@ -1039,11 +1112,20 @@ describe('review-code finds real mistakes without flagging correct code', () => 
         ['an expression-bodied handler', `router.get('/x', asyncValidatorHandler(async () => items))`],
         ['a handler that uses res', `router.get('/x', asyncValidatorHandler(async (req, res) => {\n    res.redirect('/y')\n}))`],
         ['a generic unauthenticated message', `throw new UnauthenticatedUserError('Unauthenticated')`],
-        ['addError', `ApiResponseErrorsValue.getInstance().addError('a', '1').addError('b', '2')`],
+        ['a custom unauthenticated message, which is sent', `throw new UnauthenticatedUserError('Session expired')`
+        ],
+        [
+            'a plain field-error object',
+            `throw new ValidationError('Invalid.', { errors: { email: ['Required.'] } })`],
         ['a response.ok check', `if (!response.ok) show(res.getError() ?? res.getMessage())`],
         ['fetch with headers', `await fetch('/x', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(p) })`],
         ['logging an Error correctly', `logger.error('Failed', err)`],
         ['metadata without an error', `logger.error('Failed', { retries: 3 })`],
+        ['an Error nested in metadata, which 1.0 writes in full', `logger.error('Failed', { error: err })`],
+        ['an Error as the only argument', `logger.error(err)`],
+        ['logServerError as onServerError', `setResponseOptions({ onServerError: logServerError })`],
+        ['a caught error that is handled, not rethrown', `try { await send() } catch (err) { logger.warn('Not sent', err) }`],
+        ['a caught error rethrown with a cause', `try { await work() } catch (err) { throw new ServerError('Work failed', { cause: err }) }`],
         ['symmetric signing with alg', `const secret = toSymmetricSecret(env)\nawait jwtSign({}, secret, { alg: 'HS256', expirationTime: '2h' })`],
         ['asymmetric signing with alg', `const key = await toPKCS8Secret(pem, 'RS256')\nawait jwtSign({}, key, { alg: 'RS256', expirationTime: '2h' })`],
         ['default ES256 signing', `const key = await toPKCS8Secret(pem, 'ES256')\nawait jwtSign({}, key, { expirationTime: '2h' })`],
@@ -1078,7 +1160,7 @@ describe('review-code finds real mistakes without flagging correct code', () => 
         expect(await rules(code, { crypto: true })).toEqual([])
     })
 
-    it('finds the mistakes in the evaluation\'s code, with its limits stated', async () => {
+    it("finds the mistakes in the evaluation's code, with its limits stated", async () => {
         const output = (await callTool('review-code', { code: `router.delete('/items/:id', asyncValidatorHandler(async (req) => {
     await Item.remove(req.params.id)
 }))
@@ -1089,9 +1171,10 @@ if (res.getError()) show()
 try {
     await work()
 } catch (err) {
-    logger.error('Failed', { error: err })
+    logger.error('Failed', err)
+    throw err
 }` })).json()
-        expect(output.findings.map(({ rule }: { rule: string }) => rule)).toEqual(['handler-returns-nothing', 'client-get-error-check', 'error-nested-in-log-metadata'])
+        expect(output.findings.map(({ rule }: { rule: string }) => rule)).toEqual(['client-get-error-check', 'log-and-rethrow', 'handler-returns-nothing'])
         expect(output.limits).toMatch(/Pattern matching/)
     })
 })
@@ -1100,10 +1183,11 @@ describe('search-docs finds each export by name', () => {
     // The same queries e2e/consumer.mjs (E2) sends to the live server. A long section can push a
     // match out of the snippet, so check the text that is returned, not only the section found.
     it.each([
-        ['setCallback', 'setCallback'],
+        ['onServerError', 'onServerError'],
+        ['apiErrorHandler', 'apiErrorHandler'],
         ['errorApiResponse', 'errorApiResponse'],
         ['hasErrors', 'hasErrors'],
-        ['setError replaces', 'setError'],
+        ['addError', 'addError'],
         ['asyncSubArrayGenerator', 'asyncSubArrayGenerator'],
         ['requiredField', 'requiredField'],
         ['typed req.user', 'user'],

@@ -10,7 +10,7 @@ interface BehaviorChange {
     action: string
 }
 
-const LEAK_ACTION = 'Before production, use safeHandler from get-response-docs { "pattern": "server-error" }'
+const LOG_ACTION = 'Log unexpected errors with setResponseOptions({ onServerError }), and convert database errors with mapError: get-response-docs { "pattern": "server-error" }'
 
 const migrations: Record<LegacyPattern, { description: string; before: string; after: string; changes: BehaviorChange[] }> = {
     'callback-query': {
@@ -31,8 +31,8 @@ router.get('/users', asyncValidatorHandler(async (req) => {
             {
                 aspect: 'DB error body',
                 before: '500 `{ error: message }`',
-                after: '500 `{ serverError: { name, message, stack } }`, so the stack trace now reaches the client',
-                action: LEAK_ACTION
+                after: "500 `{ message: 'Something went wrong. Please try again.', error: …, errorCode: 'server_error' }`; the error goes to `onServerError`",
+                action: LOG_ACTION
             }
         ]
     },
@@ -57,8 +57,8 @@ router.post('/users', asyncValidatorHandler(async (req) => {
             {
                 aspect: 'Unexpected error body',
                 before: '500 `{ error: message }`',
-                after: '500 `{ serverError: { name, message, stack } }`, so the stack trace now reaches the client',
-                action: LEAK_ACTION
+                after: "500 `{ message: 'Something went wrong. Please try again.', error: …, errorCode: 'server_error' }`; the error goes to `onServerError`",
+                action: LOG_ACTION
             }
         ]
     },
@@ -77,26 +77,27 @@ import { ApiError } from '@qnx/errors'
 
 router.get('/users/:id', asyncValidatorHandler(async (req) => {
     const user = await User.findById(req.params.id)
-    if (!user) throw new ApiError('Not found', 404)
+    if (!user) throw new ApiError('Not found', { status: 404 })
     return user // auto-wrapped as { data: user }
 }))`,
         changes: [
             {
                 aspect: '404 body',
-                before: '`{ error: \'Not found\' }`',
-                after: '`{ message: \'Not found\' }`',
+                before: "`{ error: 'Not found' }`",
+                after: "`{ message: 'Not found' }`",
                 action: 'Update clients that read `error`, or use `ApiError` with field errors if they need it'
             },
             {
                 aspect: 'Unexpected error body',
                 before: '500 `{ error: message }`',
-                after: '500 `{ serverError: { name, message, stack } }`, so the stack trace now reaches the client',
-                action: LEAK_ACTION
+                after: "500 `{ message: 'Something went wrong. Please try again.', error: …, errorCode: 'server_error' }`; the error goes to `onServerError`",
+                action: LOG_ACTION
             }
         ]
     },
     'express-next': {
-        description: 'Route that calls next(err) to forward errors to the app\'s Express error handler. asyncValidatorHandler handles errors itself and never calls that handler, so keep next(err) if you rely on it for logging or sanitising errors.',
+        description:
+            "Route that calls next(err) to forward errors to the app's Express error handler. asyncValidatorHandler handles errors itself and never calls that handler, so keep next(err) if you rely on it for logging or sanitising errors.",
         before: `router.put('/users/:id', async (req, res, next) => {
     try {
         const updated = await User.update(req.params.id, req.body)
@@ -120,8 +121,8 @@ router.put('/users/:id', asyncValidatorHandler(async (req, res, next) => {
             {
                 aspect: 'If you remove the try/catch',
                 before: 'Errors go to your error handler, which controls the body',
-                after: 'The handler is skipped, and the message and stack trace reach the client',
-                action: 'Keep `next(err)` as shown, or use safeHandler from get-response-docs { "pattern": "server-error" }'
+                after: 'Your error handler is skipped: the client gets the @qnx/response error body, and unexpected errors go to `onServerError`',
+                action: 'Keep `next(err)` as shown, or move your error handler\'s logging to setResponseOptions({ onServerError }): get-response-docs { "pattern": "server-error" }'
             },
             {
                 aspect: '@qnx/errors thrown inside the try',

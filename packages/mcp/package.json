@@ -31,6 +31,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "@qnx/client": "workspace:*",
     "@qnx/crypto": "workspace:*",
     "@qnx/errors": "workspace:*",
     "@qnx/response": "workspace:*",

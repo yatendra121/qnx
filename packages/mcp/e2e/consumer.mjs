@@ -5,7 +5,7 @@
  */
 import { spawn, spawnSync } from 'node:child_process'
 import { generateKeyPairSync } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { join, resolve } from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
@@ -19,14 +19,16 @@ const root = process.cwd()
 
 const results = []
 let section = ''
-const begin = (name) => { section = name; console.log(`\n## ${name}`) }
+const begin = (name) => { section = name
+  console.log(`\n## ${name}`) }
 
 async function scenario(id, label, run) {
     let status = 'PASS'
     let detail = ''
     try {
         const outcome = await run()
-        if (outcome !== true) { status = 'FAIL'; detail = String(outcome ?? 'returned nothing') }
+        if (outcome !== true) { status = 'FAIL'
+      detail = String(outcome ?? 'returned nothing') }
     } catch (error) {
         status = 'FAIL'
         detail = String(error?.message ?? error)
@@ -138,7 +140,7 @@ async function getApiProject() {
     if (apiProject) return apiProject
     apiProject = newProject('api')
     // A missing command fails scenario I1. Falling back here lets the later scenarios test their own subject.
-    const command = firstInstall((await call('get-package-info', { package: '@qnx/response' })).text) ?? firstInstall(await text('get-response-docs', { pattern: 'install' })) ?? 'npm install @qnx/response @qnx/errors express zod@4'
+    const command = firstInstall((await call('get-package-info', { package: '@qnx/response' })).text) ?? firstInstall(await text('get-response-docs', { pattern: 'install' })) ?? 'npm install @qnx/response @qnx/errors express'
     const installed = runInstall(apiProject, command)
     if (installed.status !== 0) throw new Error(`"${command}" failed: ${installed.stderr}`)
     runInstall(apiProject, 'npm install @qnx/crypto jose uuid @qnx/client @qnx/winston winston winston-daily-rotate-file @qnx/log chalk')
@@ -148,7 +150,7 @@ async function getApiProject() {
 
 // ─── 1. Connect and discover ────────────────────────────────────────────────
 
-const PACKAGES = ['@qnx/client', '@qnx/core-helpers', '@qnx/crypto', '@qnx/errors', '@qnx/interfaces', '@qnx/log', '@qnx/message', '@qnx/response', '@qnx/winston']
+const PACKAGES = ['@qnx/client', '@qnx/core-helpers', '@qnx/crypto', '@qnx/errors', '@qnx/interfaces', '@qnx/log', '@qnx/message', '@qnx/pino', '@qnx/response', '@qnx/winston']
 const SCOPES = ['errors', 'response', 'client', 'crypto', 'winston', 'log']
 const OLD_TOOLS = ['list-mcp-tools', 'get-crypto-docs', 'build-crypto-snippet', 'build-api-response', 'get-response-docs', 'transform-to-async-handler', 'get-file-logger-docs', 'build-file-log-entry', 'get-console-log-docs', 'build-console-log', 'build-api-error', 'get-error-class-docs', 'get-client-docs', 'build-client-response']
 
@@ -159,8 +161,14 @@ begin('Connect and discover')
 await scenario('D1', 'Connects first time with the official SDK', () => connectAttempts === 1 || `needed ${connectAttempts} attempts`)
 await scenario('D2', 'The server explains itself on connect (instructions)', () => Boolean(client.getInstructions()) || 'no instructions')
 await scenario('D3', 'Makes clear it is the Node packages, not the QNX OS', async () => /operating system/i.test(client.getInstructions() ?? '') || 'not stated on connect')
-await scenario('D4', 'Tells a new user which tool suits which task', async () => { const t = await text('list-mcp-tools'); return (t.includes('diagnose-error') && t.includes('search-docs')) || 'tool list has no task guidance' })
-await scenario('D5', 'Every tool has a title and read-only annotation', async () => { const { tools } = await client.listTools(); const missing = tools.filter((tool) => !tool.title || tool.annotations?.readOnlyHint !== true); return missing.length === 0 || `${missing.length} of ${tools.length} missing` })
+await scenario('D4', 'Tells a new user which tool suits which task', async () => { const t = await text('list-mcp-tools')
+  return (
+    (t.includes('diagnose-error') && t.includes('search-docs')) || 'tool list has no task guidance'
+  )
+})
+await scenario('D5', 'Every tool has a title and read-only annotation', async () => { const { tools } = await client.listTools()
+  const missing = tools.filter((tool) => !tool.title || tool.annotations?.readOnlyHint !== true)
+  return missing.length === 0 || `${missing.length} of ${tools.length} missing` })
 const catalogue = await call('get-package-info', { package: 'all' })
 for (const name of PACKAGES) {
     await scenario('D6', `Discovers ${name}`, async () => (!catalogue.isError && catalogue.text.includes(name)) || (await text('search-docs', { query: name })).includes(name) || 'not mentioned anywhere')
@@ -207,7 +215,7 @@ for (const size of [2, 5, 10, 20]) {
     })
 }
 await scenario('R2', 'A realistic batch of 6 different calls, 4 rounds', async () => {
-    const batch = [['get-response-docs', { pattern: 'async-handler' }], ['get-response-docs', { pattern: 'zod-validation' }], ['get-error-class-docs', { errorClass: 'all' }], ['get-client-docs', { topic: 'patterns' }], ['get-crypto-docs', { topic: 'auth-token' }], ['build-api-response', { type: 'unauthenticated' }]]
+    const batch = [['get-response-docs', { pattern: 'async-handler' }], ['get-response-docs', { pattern: 'zod-validation' }], ['get-error-class-docs', { errorClass: 'all' }], ['get-client-docs', { topic: 'handling-responses' }], ['get-crypto-docs', { topic: 'auth-token' }], ['build-api-response', { type: 'unauthenticated' }]]
     let ok = 0
     for (let round = 0; round < 4; round++) ok += (await Promise.allSettled(batch.map(([name, args]) => client.callTool({ name, arguments: args })))).filter(({ status }) => status === 'fulfilled').length
     return ok === 24 || `${ok}/24 succeeded`
@@ -220,14 +228,14 @@ await scenario('R3', '60 calls in a row, no retries', async () => {
 
 // ─── 3. Install ─────────────────────────────────────────────────────────────
 
-begin('Install each package using only the server\'s command')
+begin("Install each package using only the server's command")
 for (const name of PACKAGES) {
     await scenario('I1', `${name}: command works without automatic peer install, and the import loads`, async () => {
         const docs = await call('get-package-info', { package: name })
         let command = docs.isError ? undefined : firstInstall(docs.text)
         if (!command) {
             const found = await text('search-docs', { query: `install ${name}` })
-            command = (new RegExp(`npm install [^\\n\`]*${name}[^\\n\`]*`).exec(found))?.[0]
+            command = new RegExp(`npm install [^\\n\`]*${name}[^\\n\`]*`).exec(found)?.[0]
         }
         if (!command) return 'the server gives no install command'
         const dir = newProject(`install-${name}`)
@@ -236,7 +244,9 @@ for (const name of PACKAGES) {
         if (installed.status !== 0) return `"${command}" failed: ${installed.stderr}`
         writeFileSync(join(dir, 'probe.mjs'), name === '@qnx/interfaces' ? `import { existsSync } from 'node:fs'\nif (!existsSync('node_modules/@qnx/interfaces/package.json')) process.exit(1)` : `const m = await import('${name}'); console.log(Object.keys(m).length)`)
         const probe = runFile(dir, 'probe.mjs')
-        return probe.status === 0 || `import failed after "${command}": ${probe.stderr.split('\n').find((line) => /Error/.test(line))}`
+        return (
+        probe.status === 0 || `import failed after "${command}": ${probe.stderr.split('\n').find((line) => /Error/.test(line))}`
+      )
     })
 }
 
@@ -276,13 +286,13 @@ async function checkExports(dir, name) {
     const missing = [...names].filter((exported) => !docs.includes(exported))
     return missing.length === 0 || `undocumented: ${missing.join(', ')}`
 }
-for (const [query, expected] of [['setCallback', 'setCallback'], ['errorApiResponse', 'errorApiResponse'], ['hasErrors', 'hasErrors'], ['setError replaces', 'setError'], ['asyncSubArrayGenerator', 'asyncSubArrayGenerator'], ['requiredField', 'requiredField'], ['typed req.user', 'user']]) {
+for (const [query, expected] of [['onServerError', 'onServerError'], ['errorApiResponse', 'errorApiResponse'], ['hasErrors', 'hasErrors'], ['addError', 'addError'], ['asyncSubArrayGenerator', 'asyncSubArrayGenerator'], ['requiredField', 'requiredField'], ['typed req.user', 'user']]) {
     await scenario('E2', `search-docs finds "${query}"`, async () => (await text('search-docs', { query })).includes(expected) || 'not found')
 }
 
 // ─── 5. Practical tasks ─────────────────────────────────────────────────────
 
-begin('Build features using only the server\'s output')
+begin("Build features using only the server's output")
 
 const JWT = generateKeyPairSync('ec', { namedCurve: 'P-256', publicKeyEncoding: { type: 'spki', format: 'pem' }, privateKeyEncoding: { type: 'pkcs8', format: 'pem' } })
 
@@ -307,14 +317,15 @@ await scenario('T1', 'CRUD API: paste the guide, compile with --strict, run, and
             [await request(base, 'DELETE', '/items/1'), 200]
         ]
         const wrong = checks.filter(([response, status]) => response.status !== status)
-        return wrong.length === 0 || `wrong statuses: ${wrong.map(([response, status]) => `${response.status} not ${status}`).join(', ')}`
+        return (
+        wrong.length === 0 || `wrong statuses: ${wrong.map(([response, status]) => `${response.status} not ${status}`).join(', ')}`
+      )
     } finally { server.stop() }
 })
 
 await scenario('T2', 'Frontend: the documented client check classifies every real response', async () => {
-    const docs = await text('get-client-docs', { topic: 'patterns' })
-    const usesOk = /response\.ok/.test(docs)
-    if (!usesOk) return 'the documented pattern is if (res.getError()), which misclassifies real 401, 409 and 500 responses'
+    const docs = await text('get-client-docs', { topic: 'handling-responses' })
+    if (!/res\.ok/.test(docs)) return 'the documented pattern does not decide success from the status'
     const guide = await call('get-guide', { topic: 'server-and-client' })
     if (guide.isError) return 'no guide'
     const dir = await getApiProject()
@@ -328,7 +339,7 @@ app.get('/data', H(async () => ({ id: 1 })))
 app.delete('/delete', H(async () => initializeApiResponse().setMessage('Deleted.')))
 app.get('/validation', H(async () => { throw new InvalidValueError('Bad.', { key: 'email' }) }))
 app.get('/401', H(async () => { throw new UnauthenticatedUserError('x') }))
-app.get('/409', H(async () => { throw new ApiError('Conflict.', 409) }))
+app.get('/409', H(async () => { throw new ApiError('Conflict.', { status: 409 }) }))
 app.get('/500', H(async () => { throw new ServerError('Safe.') }))
 app.get('/crash', H(async () => { throw new Error('secret') }))
 app.get('/void', H(async () => undefined))
@@ -339,11 +350,16 @@ app.listen(Number(process.env.PORT), () => console.log('listening'))
     if (errors) return `tsc: ${errors}`
     const port = await freePort()
     const server = await startServer(dir, 'client-server.ts', { PORT: String(port) })
-    writeFileSync(join(dir, 'client-run.ts'), `import { apiRequest } from './client-helper.ts'
+    writeFileSync(join(dir, 'client-run.ts'), `import { ApiErrorResponse } from '@qnx/client'
+import { apiRequest } from './client-helper.ts'
 const base = 'http://127.0.0.1:${port}'
 const out: unknown[] = []
-for (const [path, method] of [['/data', 'GET'], ['/delete', 'DELETE'], ['/validation', 'GET'], ['/401', 'GET'], ['/409', 'GET'], ['/500', 'GET'], ['/crash', 'GET'], ['/void', 'GET']]) out.push(await apiRequest(base + path, { method }))
-out.push(await apiRequest(base + '/echo', { method: 'POST', body: JSON.stringify({ a: 1 }) }))
+const settle = (request: ReturnType<typeof apiRequest>) =>
+    request.then((result) => result instanceof ApiErrorResponse
+        ? { ok: false, code: result.getErrorCode(), message: result.getError(), errors: result.getErrors() }
+        : { ok: true, data: result.getData(), message: result.getMessage() })
+for (const [path, method] of [['/data', 'GET'], ['/delete', 'DELETE'], ['/validation', 'GET'], ['/401', 'GET'], ['/409', 'GET'], ['/500', 'GET'], ['/crash', 'GET'], ['/void', 'GET']]) out.push(await settle(apiRequest(base + path, { method })))
+out.push(await settle(apiRequest(base + '/echo', { method: 'POST', body: JSON.stringify({ a: 1 }) })))
 console.log(JSON.stringify(out))
 `)
     try {
@@ -351,9 +367,11 @@ console.log(JSON.stringify(out))
         if (run.status !== 0) return run.stderr
         const out = JSON.parse(run.stdout)
         const oks = out.map(({ ok }) => ok)
-        if (!same(oks, [true, true, false, false, false, false, false, false, true])) return `classified as ${oks}`
-        if (out[6].message !== 'Something went wrong.') return 'shows server details to the user'
-        return (out[8].data?.a === 1) || 'JSON body did not arrive'
+        if (!same(oks, [true, true, false, false, false, false, false, true, true])) return `classified as ${oks}`
+        if (out[6].message.includes('secret')) return 'shows server details to the user'
+        if (out[2].code !== 'validation_failed' || !out[2].errors.email) return 'field errors were lost'
+        if (out[3].code !== 'unauthenticated') return '401 has no code'
+        return out[8].data?.a === 1 || 'JSON body did not arrive'
     } finally { server.stop() }
 })
 
@@ -402,7 +420,9 @@ app.listen(Number(process.env.PORT), () => console.log('listening'))
         if ((await request(base, 'GET', '/me', auth(token))).status !== 401) return 'token works after logout'
         const second = await login()
         await request(base, 'POST', '/test/expire')
-        return (await request(base, 'GET', '/me', auth(second))).status === 401 || 'an expired session was accepted'
+        return (
+        (await request(base, 'GET', '/me', auth(second))).status === 401 || 'an expired session was accepted'
+      )
     } finally { child.kill() }
 })
 
@@ -429,35 +449,40 @@ for (const [label, args, variable] of SNIPPETS) {
         const errors = typecheck(dir, [file])
         if (errors) return `tsc: ${errors.split('\n')[0]}`
         const run = runFile(dir, file, { env: { JWT_SECRET: 'x'.repeat(64), JWE_SECRET: 'k'.repeat(32), JWT_PRIVATE_KEY: label.startsWith('RS') ? RSA.privateKey : JWT.privateKey, JWE_PUBLIC_KEY: JWE.publicKey } })
-        return (run.status === 0 && run.stdout.includes('string')) || run.stderr.split('\n').find((line) => /Error/.test(line))
-    })
+        return (
+      (run.status === 0 && run.stdout.includes('string')) || run.stderr.split('\n').find((line) => /Error/.test(line))
+    )
+  })
 }
 
 await scenario('T5', 'Logging: the previewed entry is what the logger really writes, with the stack', async () => {
     const dir = await getApiProject()
-    const output = await json('build-file-log-entry', { level: 'error', message: 'Payment failed', errorMessage: 'card declined' })
+    const output = await json('build-file-log-entry', { level: 'error', message: 'Payment failed', metadata: { orderId: 7 }, errorMessage: 'card declined' })
     if (!output.snippet?.includes('err')) return 'no way to preview logging an Error'
     const call_ = /logger\.error\([^\n]+\)/.exec(output.snippet)[0]
-    writeFileSync(join(dir, 'log-task.mjs'), `import { logger } from '@qnx/winston'\nconst err = new Error('card declined')\n${call_}\nsetTimeout(() => process.exit(0), 300)\n`)
-    rmSync(join(dir, 'logs'), { recursive: true, force: true })
-    const run = runFile(dir, 'log-task.mjs')
+    // With NODE_ENV=production the logger writes JSON lines to stdout, as it would on a server.
+    writeFileSync(join(dir, 'log-task.mjs'), `import { logger } from '@qnx/winston'\nconst err = new Error('card declined')\n${call_}\n`)
+    const run = runFile(dir, 'log-task.mjs', { env: { NODE_ENV: 'production', LOG_LEVEL: '' } })
     if (run.status !== 0) return run.stderr
-    const file = readdirSync(join(dir, 'logs')).find((name) => name.endsWith('.log'))
-    const entry = readFileSync(join(dir, 'logs', file), 'utf8').trim().split('\n').map((line) => JSON.parse(line)).find((line) => String(line.message).startsWith('Payment failed'))
-    if (!entry?.stack?.includes('card declined')) return `entry lost the error: ${JSON.stringify(entry)}`
-    return entry.message === output.fileEntry.message || `preview "${output.fileEntry.message}", real "${entry.message}"`
-})
+    const entry = run.stdout.trim().split('\n').map((line) => JSON.parse(line)).find((line) => line.message === 'Payment failed')
+    if (!entry?.error?.stack?.includes('card declined')) return `entry lost the error: ${run.stdout.slice(0, 200)}`
+    const keys = (value) => Object.keys(value).join()
+    return (
+      (keys(entry) === keys(output.entry) && keys(entry.error) === keys(output.entry.error) && entry.orderId === 7) ||
+      `preview ${JSON.stringify(output.entry)}, real ${JSON.stringify(entry)}`
+    )
+  })
 
 await scenario('T6', 'Previews: build-api-response equals a real Express server, for 8 cases', async () => {
     const dir = await getApiProject()
     const cases = [
         ['/data', { type: 'success', data: { id: 1 }, message: 'Created.' }, `H(async () => initializeApiResponse().setData({ id: 1 }).setMessage('Created.'))`],
         ['/array', { type: 'success', data: [1, 2] }, `H(async () => [1, 2])`],
-        ['/v', { type: 'validation-error', errors: { email: ['bad', 'worse'], name: ['short'] } }, `H(async () => { throw new ValidationError('x', { errRes: { errors: { email: ['bad', 'worse'], name: ['short'] } } }) })`],
-        ['/empty', { type: 'validation-error', errors: {} }, `H(async () => { throw new ValidationError('x', { errRes: { errors: {} } }) })`],
+        ['/v', { type: 'validation-error', errors: { email: ['bad', 'worse'], name: ['short'] } }, `H(async () => { throw new ValidationError('x', { errors: { email: ['bad', 'worse'], name: ['short'] } }) })`],
+        ['/empty', { type: 'validation-error', errors: {} }, `H(async () => { throw new ValidationError('x', { errors: {} }) })`],
         ['/iv', { type: 'invalid-value', field: 'email', error: 'bad' }, `H(async () => { throw new InvalidValueError('bad', { key: 'email' }) })`],
-        ['/c', { type: 'custom-error', error: 'Conflict', statusCode: 409 }, `H(async () => { throw new ApiError('Conflict', 409) })`],
-        ['/cf', { type: 'custom-error', error: 'Conflict', statusCode: 409, errors: { email: ['taken'] } }, `H(async () => { throw new ApiError('Conflict', 409, { errRes: { errors: { email: ['taken'] } } }) })`],
+        ['/c', { type: 'custom-error', error: 'Conflict', statusCode: 409 }, `H(async () => { throw new ApiError('Conflict', { status: 409 }) })`],
+        ['/cf', { type: 'custom-error', error: 'Conflict', statusCode: 409, errors: { email: ['taken'] } }, `H(async () => { throw new ApiError('Conflict', { status: 409, errors: { email: ['taken'] } }) })`],
         ['/u', { type: 'unauthenticated' }, `H(async () => { throw new UnauthenticatedUserError('x') })`]
     ]
     writeFileSync(join(dir, 'preview-server.mjs'), `import express from 'express'
@@ -491,10 +516,11 @@ await scenario('T7', 'Production: the documented way to hide errors from clients
     const [code] = blocks(docs.text)
     writeFileSync(join(dir, 'safe.ts'), `${code}
 import express from 'express'
+import { asyncValidatorHandler } from '@qnx/response'
 const app = express()
-app.get('/crash', safeHandler(async () => { throw new Error('password=hunter2') }))
-app.get('/conflict', safeHandler(async () => { throw new ApiError('Conflict.', 409) }))
-app.get('/ok', safeHandler(async () => ({ id: 1 })))
+app.get('/crash', asyncValidatorHandler(async () => { throw new Error('password=hunter2') }))
+app.get('/conflict', asyncValidatorHandler(async () => { throw new ApiError('Conflict.', { status: 409 }) }))
+app.get('/ok', asyncValidatorHandler(async () => ({ id: 1 })))
 app.listen(Number(process.env.PORT), () => console.log('listening'))
 `)
     const errors = typecheck(dir, ['safe.ts'])
@@ -510,7 +536,8 @@ app.listen(Number(process.env.PORT), () => console.log('listening'))
     } finally { server.stop() }
 })
 
-await scenario('T8', 'Migration: a real route converted with the server\'s output keeps its behaviour', async () => {
+await scenario('T8',
+  "Migration: a real route converted with the server's output keeps its behaviour", async () => {
     const dir = await getApiProject()
     const legacy = `router.post('/orders', async (req, res) => {
   try {
@@ -523,8 +550,8 @@ await scenario('T8', 'Migration: a real route converted with the server\'s outpu
 })`
     const output = await text('transform-to-async-handler', { pattern: 'callback-try-catch', code: legacy })
     const created = /return ApiResponse\.getInstance\(\)\.setStatusCode\(201\)\.setData\(order\)\.setMessage\('Order placed\.'\)/.exec(output)?.[0]
-    const conflict = /throw new ApiError\('Duplicate order', 409\)/.exec(output)?.[0]
-    if (!created || !conflict) return 'the output doesn\'t convert this route\'s own responses'
+    const conflict = /throw new ApiError\('Duplicate order', \{ status: 409 \}\)/.exec(output)?.[0]
+    if (!created || !conflict) return "the output doesn't convert this route's own responses"
     writeFileSync(join(dir, 'migrated.mjs'), `import express from 'express'
 import { ApiResponse, asyncValidatorHandler } from '@qnx/response'
 import { ApiError } from '@qnx/errors'
@@ -543,36 +570,45 @@ app.listen(Number(process.env.PORT), () => console.log('listening'))
     try {
         const base = `http://127.0.0.1:${port}`
         if ((await request(base, 'POST', '/orders', { body: {} })).status !== 201) return 'lost the 201'
-        return (await request(base, 'POST', '/orders', { body: { duplicate: true } })).status === 409 || 'lost the 409'
+        return (
+        (await request(base, 'POST', '/orders', { body: { duplicate: true } })).status === 409 || 'lost the 409'
+      )
     } finally { server.stop() }
 })
 
 for (const [pattern, needle, why] of [
     ['callback-try-catch', 'setStatusCode(201)', 'after drops the 201'],
-    ['promise-chain', "ApiError('Not found', 404)", 'after changes the 404 to 400'],
+    ['promise-chain', "ApiError('Not found', { status: 404 })", 'after changes the 404 to 400'],
     ['express-next', 'next(err)', 'after bypasses the app error handler']
 ]) {
     await scenario('T9', `Migration example ${pattern} keeps behaviour`, async () => {
         const output = await text('transform-to-async-handler', { pattern })
-        return (output.split('### After')[1]?.includes(needle) && output.includes('Behaviour changes')) || why
-    })
+        return (
+      (output.split('### After')[1]?.includes(needle) && output.includes('Behaviour changes')) || why
+    )
+  })
 }
 
-await scenario('T10', 'Customising a status: setErrorCodes changes the validation code to 422', async () => {
+await scenario('T10', 'Customising a status: ApiError with { status: 422 } sends a 422 with field errors', async () => {
     const dir = await getApiProject()
     const docs = await text('search-docs', { query: 'change validation status code 422' })
-    if (!docs.includes('setErrorCodes')) return 'search doesn\'t find it'
+    if (!docs.includes('status: 422')) return "search doesn't find it"
     writeFileSync(join(dir, 'codes.mjs'), `import express from 'express'
 import { asyncValidatorHandler as H } from '@qnx/response'
-import { InvalidValueError, setErrorCodes } from '@qnx/errors'
-setErrorCodes({ VALIDATION_ERROR_CODE: 422 })
+import { ApiError } from '@qnx/errors'
 const app = express()
-app.get('/v', H(async () => { throw new InvalidValueError('m', { key: 'k' }) }))
+app.get('/v', H(async () => { throw new ApiError('m', { status: 422, errors: { k: ['m'] } }) }))
 app.listen(Number(process.env.PORT), () => console.log('listening'))
 `)
     const port = await freePort()
     const server = await startServer(dir, 'codes.mjs', { PORT: String(port) })
-    try { return (await request(`http://127.0.0.1:${port}`, 'GET', '/v')).status === 422 || 'still 400' } finally { server.stop() }
+    try {
+      const { status, body } = await request(`http://127.0.0.1:${port}`, 'GET', '/v')
+      return (
+        (status === 422 && same(body?.errors, { k: ['m'] })) ||
+        `got ${status} ${JSON.stringify(body)}`
+      )
+    } finally { server.stop() }
 })
 
 await scenario('T11', 'Small packages: the documented examples for core-helpers, message and interfaces work', async () => {
@@ -585,7 +621,7 @@ await scenario('T11', 'Small packages: the documented examples for core-helpers,
         const installed = runInstall(dir, firstInstall(docs.text))
         if (installed.status !== 0) return installed.stderr
     }
-    runInstall(dir, 'npm install @qnx/response @qnx/errors express zod@4')
+    runInstall(dir, 'npm install @qnx/response @qnx/errors express')
     runInstall(dir, 'npm install -D @types/express@5 @types/node@22')
     const names = ['core-helpers', 'message', 'interfaces']
     commands.forEach((docs, index) => writeFileSync(join(dir, `${names[index]}.ts`), `${blocks(docs)[0]}\nexport {}\n`))
@@ -594,8 +630,10 @@ await scenario('T11', 'Small packages: the documented examples for core-helpers,
     const core = runFile(dir, 'core-helpers.ts')
     if (!core.stdout.includes('[ 1, 2 ]') || !core.stdout.includes('[ 5 ]')) return `core-helpers printed ${core.stdout} ${core.stderr}`
     const message = runFile(dir, 'message.ts')
-    return message.stderr.includes('Email is a required field.') || `message: ${message.stderr.slice(0, 120)}`
-})
+    return (
+      message.stderr.includes('Email is a required field.') || `message: ${message.stderr.slice(0, 120)}`
+    )
+  })
 
 // ─── 6. Troubleshooting with real errors ────────────────────────────────────
 
@@ -609,7 +647,8 @@ const realError = (dir, code, options) => {
 }
 const diagnose = async (error) => {
     const output = await call('diagnose-error', { error })
-    if (output.protocolError || /not found/i.test(output.text) && output.isError) throw new Error('no diagnose-error tool')
+    if (output.protocolError || (/not found/i.test(output.text) && output.isError))
+    throw new Error('no diagnose-error tool')
     return output.text
 }
 
@@ -618,9 +657,11 @@ await scenario('X1', 'Missing auth key: real error → cause names the variable 
     const error = realError(dir, `import { generateAuthToken } from '@qnx/crypto'\nawait generateAuthToken('u')\n`, { env: { JWT_PRIVATE_KEY: '', JWE_PUBLIC_KEY: '' } })
     const answer = await diagnose(error)
     if (!answer.includes('JWT_PRIVATE_KEY')) return `no usable cause: ${answer.slice(0, 100)}`
-    return runFile(dir, 'broken.ts', { env: { JWT_PRIVATE_KEY: JWT.privateKey, JWE_PUBLIC_KEY: JWE.publicKey } }).status === 0 || 'fix did not work'
-})
-await scenario('X2', 'PEM with literal \\n: real error → the server\'s code fixes it', async () => {
+    return (
+      runFile(dir, 'broken.ts', { env: { JWT_PRIVATE_KEY: JWT.privateKey, JWE_PUBLIC_KEY: JWE.publicKey } }).status === 0 || 'fix did not work'
+    )
+  })
+await scenario('X2', "PEM with literal \\n: real error → the server's code fixes it", async () => {
     const dir = await getApiProject()
     const code = `import { toPKCS8Secret } from '@qnx/crypto'\nawait toPKCS8Secret(process.env.JWT_PRIVATE_KEY ?? '', 'ES256')\n`
     const env = { JWT_PRIVATE_KEY: JWT.privateKey.replace(/\n/g, '\\n') }
@@ -630,7 +671,8 @@ await scenario('X2', 'PEM with literal \\n: real error → the server\'s code fi
     writeFileSync(join(dir, 'fixed.ts'), `${fix}\n${code}`)
     return runFile(dir, 'fixed.ts', { env }).status === 0 || 'fix did not work'
 })
-await scenario('X3', 'Missing peer dependency: real error → the server\'s command fixes it', async () => {
+await scenario('X3',
+  "Missing peer dependency: real error → the server's command fixes it", async () => {
     const dir = newProject('missing-peer')
     runInstall(dir, 'npm install @qnx/crypto', ['--legacy-peer-deps'])
     const answer = await diagnose(realError(dir, `import '@qnx/crypto'\n`))
@@ -639,17 +681,12 @@ await scenario('X3', 'Missing peer dependency: real error → the server\'s comm
     if (runInstall(dir, command, ['--legacy-peer-deps']).status !== 0) return `"${command}" failed`
     return runFile(dir, 'broken.ts').status === 0 || 'still fails after the command'
 })
-await scenario('X4', 'zod 3 conflict: real npm output → the server\'s command fixes it', async () => {
+await scenario('X4', 'A zod 3 project installs @qnx/response, which no longer needs zod', async () => {
     const dir = newProject('zod-conflict')
     runInstall(dir, 'npm install zod@3 express')
-    const failed = runInstall(dir, 'npm install @qnx/response @qnx/errors')
-    if (failed.status === 0) return 'npm did not fail, so this can\'t be tested'
-    const answer = await diagnose(failed.stderr)
-    const command = /npm install [^\n]*zod@4[^\n]*/.exec(answer)?.[0]
-    if (!command) return `no command: ${answer.slice(0, 100)}`
-    if (runInstall(dir, command).status !== 0) return `"${command}" failed`
-    return runInstall(dir, 'npm install @qnx/response @qnx/errors').status === 0 || 'still conflicts'
-})
+    const installed = runInstall(dir, 'npm install @qnx/response @qnx/errors')
+    return installed.status === 0 || `npm failed: ${installed.stderr.slice(0, 120)}`
+  })
 
 const JWT_CASES = [
     ['Symmetric secret, no alg', `import { jwtSign, toSymmetricSecret } from '@qnx/crypto'\nawait jwtSign({}, toSymmetricSecret('x'.repeat(32)))\n`, /alg/],
@@ -670,28 +707,30 @@ for (const [label, code, expected] of JWT_CASES) {
         const dir = await getApiProject()
         const error = realError(dir, code, { env: { K: RSA.privateKey, PUB: JWT.publicKey, P384: P384.privateKey, JWT_PRIVATE_KEY: JWT.privateKey, JWT_PUBLIC_KEY: JWT.publicKey, JWE_PUBLIC_KEY: JWE.publicKey, JWE_PRIVATE_KEY: JWE.privateKey } })
         const answer = await diagnose(error)
-        return (answer.includes('**Cause:**') && expected.test(answer)) || `no match for: ${error.split('\n').find((line) => /Error/.test(line))} → ${answer.slice(0, 80)}`
-    })
+        return (
+      (answer.includes('**Cause:**') && expected.test(answer)) || `no match for: ${error.split('\n').find((line) => /Error/.test(line))} → ${answer.slice(0, 80)}`
+    )
+  })
 }
 
-await scenario('X6', 'DELETE route returns HTML 404: real response → cause and tested fix', async () => {
+await scenario('X6', 'DELETE route that returns nothing answers 204; an unregistered one gets a cause', async () => {
     const dir = await getApiProject()
     writeFileSync(join(dir, 'void.mjs'), `import express from 'express'
-import { asyncValidatorHandler as H, initializeApiResponse } from '@qnx/response'
+import { asyncValidatorHandler as H } from '@qnx/response'
 const app = express()
-app.delete('/broken', H(async () => { /* the work happens here */ }))
-app.delete('/fixed', H(async () => initializeApiResponse().setMessage('Deleted.')))
+app.delete('/items/:id', H(async () => { /* the work happens here */ }))
 app.listen(Number(process.env.PORT), () => console.log('listening'))
 `)
     const port = await freePort()
     const server = await startServer(dir, 'void.mjs', { PORT: String(port) })
     try {
         const base = `http://127.0.0.1:${port}`
-        const { raw, status } = await request(base, 'DELETE', '/broken')
+        const deleted = await request(base, 'DELETE', '/items/1')
+      if (deleted.status !== 204) return `expected 204, got ${deleted.status}`
+      const { raw, status } = await request(base, 'DELETE', '/item/1')
         if (status !== 404) return `expected 404, got ${status}`
         const answer = await diagnose(raw)
-        if (!/returned nothing/.test(answer)) return `no cause: ${answer.slice(0, 80)}`
-        return (await request(base, 'DELETE', '/fixed')).status === 200 || 'fix did not work'
+      return /registered/.test(answer) || `no cause: ${answer.slice(0, 80)}`
     } finally { server.stop() }
 })
 await scenario('X7', 'POST with no Content-Type fails validation: real response → cause', async () => {
@@ -723,7 +762,8 @@ await scenario('X9', 'TypeScript error from a key helper: real tsc output → ca
     const answer = await diagnose(errors)
     return answer.includes('**Cause:**') || `no cause: ${answer.slice(0, 80)}`
 })
-await scenario('X9b', 'Type error from the @qnx/interfaces Request: real tsc output → the server\'s type fixes it', async () => {
+await scenario('X9b',
+  "Type error from the @qnx/interfaces Request: real tsc output → the server's type fixes it", async () => {
     const dir = await getApiProject()
     runInstall(dir, 'npm install @qnx/interfaces')
     writeFileSync(join(dir, 'ifc-broken.ts'), `import type { Request } from '@qnx/interfaces'\nimport { asyncValidatorHandler } from '@qnx/response'\nexport const h = asyncValidatorHandler<Request>(async (req) => req.user.id)\n`)
@@ -736,14 +776,17 @@ await scenario('X9b', 'Type error from the @qnx/interfaces Request: real tsc out
     const after = typecheck(dir, ['ifc-fixed.ts'])
     return !after || `tsc: ${after}`
 })
-await scenario('X10', 'An error unrelated to these packages isn\'t given an invented cause', async () => {
+await scenario('X10',
+  "An error unrelated to these packages isn't given an invented cause", async () => {
     const answer = await diagnose('Error: connect ECONNREFUSED 127.0.0.1:5432')
-    return (/No known match/.test(answer) && !answer.includes('**Cause:**')) || `answered: ${answer.slice(0, 80)}`
-})
+    return (
+      (/No known match/.test(answer) && !answer.includes('**Cause:**')) || `answered: ${answer.slice(0, 80)}`
+    )
+  })
 
 // ─── 7. Find bugs in code ───────────────────────────────────────────────────
 
-begin('Find bugs in a developer\'s code')
+begin("Find bugs in a developer's code")
 const BUGGY = `import express from 'express'
 import { asyncValidatorHandler, initializeApiResponse } from '@qnx/response'
 import { logger } from '@qnx/winston'
@@ -762,7 +805,7 @@ router.get('/report', asyncValidatorHandler(async () => {
 try {
     await work()
 } catch (err) {
-    logger.error('Work failed', { error: err })
+    logger.error('Work failed', err); throw err
 }
 
 const token = await jwtSign({}, toSymmetricSecret('my-secret-string'))
@@ -803,7 +846,7 @@ const review = async (code) => {
 }
 await scenario('B1', 'review-code finds every planted bug on the right line, with a fix', async () => {
     const findings = await review(BUGGY)
-    const expected = [['handler-returns-nothing', 8], ['plain-error-reaches-client', 13], ['error-nested-in-log-metadata', 19], ['symmetric-sign-without-alg', 22], ['hardcoded-secret', 22], ['jwt-without-expiry', 22], ['fetch-without-content-type', 23], ['client-get-error-check', 24]]
+    const expected = [['handler-returns-nothing', 8], ['plain-error-reaches-client', 13], ['log-and-rethrow', 19], ['symmetric-sign-without-alg', 22], ['hardcoded-secret', 22], ['jwt-without-expiry', 22], ['fetch-without-content-type', 23], ['client-get-error-check', 24]]
     const missing = expected.filter(([rule, line]) => !findings.some((finding) => finding.rule === rule && finding.line === line && finding.fix))
     return missing.length === 0 || `missed: ${missing.map(([rule]) => rule).join(', ')}`
 })
@@ -834,8 +877,7 @@ const INVALID = [
     ['ValidationError without fields', 'build-api-error', { errorClass: 'ValidationError', message: 'v' }, /fields/],
     ['InvalidValueError with 2 fields', 'build-api-error', { errorClass: 'InvalidValueError', message: 'v', fields: [{ field: 'a', message: '1' }, { field: 'b', message: '2' }] }, /exactly one/],
     ['ServerError with fields', 'build-api-error', { errorClass: 'ServerError', message: 'v', fields: [{ field: 'a', message: '1' }] }, /fields/],
-    ['ApiSuccessResponse without message', 'build-client-response', { responseClass: 'ApiSuccessResponse', data: {} }, /message/],
-    ['ApiErrorResponse without errors', 'build-client-response', { responseClass: 'ApiErrorResponse', error: 'x' }, /errors/],
+    ['Impossible client status', 'build-client-response', { status: 9999 }, /599/],
     ['Unknown log level', 'build-file-log-entry', { level: 'fatal', message: 'x' }, /error/],
     ['Migration with neither input', 'transform-to-async-handler', {}, /code|pattern/],
     ['Empty error to diagnose', 'diagnose-error', { error: '' }, /error/],
@@ -851,7 +893,11 @@ for (const [label, tool, args, expected] of INVALID) {
 }
 const rawPost = (body, headers = {}, target = url) => fetch(target, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', ...headers }, body })
 await scenario('V2', 'Malformed JSON returns JSON-RPC -32700', async () => (await (await rawPost('{bad')).text()).includes('-32700') || 'HTML page')
-await scenario('V3', 'An unknown path returns JSON listing the endpoints', async () => { const response = await rawPost('{}', {}, `${url}/bogus`); return (response.status === 404 && (await response.text()).includes('/mcp/response')) || 'HTML page' })
+await scenario('V3', 'An unknown path returns JSON listing the endpoints', async () => { const response = await rawPost('{}', {}, `${url}/bogus`)
+  return (
+    (response.status === 404 && (await response.text()).includes('/mcp/response')) || 'HTML page'
+  )
+})
 await scenario('V4', 'The home page describes the server', async () => (await fetch(new URL(url).origin)).status === 200 || 'Cannot GET /')
 await scenario('V5', 'CORS preflight allows browser clients', async () => (await fetch(url, { method: 'OPTIONS', headers: { Origin: 'https://example.com', 'Access-Control-Request-Method': 'POST' } })).headers.get('access-control-allow-origin') === '*' || 'no CORS headers')
 await scenario('V6', 'Very large input is rejected with JSON, not a crash', async () => {
@@ -871,7 +917,7 @@ await scenario('G1', 'All 14 original tools are still offered', async () => {
 })
 const OLD_VALUES = {
     'get-crypto-docs': ['topic', ['overview', 'jwt', 'jwe', 'auth-token', 'key-helpers', 'algorithms', 'all']],
-    'get-client-docs': ['topic', ['classes', 'api-response', 'success-response', 'error-response', 'types', 'patterns', 'all']],
+    'get-client-docs': ['topic', ['install', 'handling-responses', 'other-libraries', 'errors', 'types', 'upgrading', 'all']],
     'get-console-log-docs': ['topic', ['usage', 'types', 'patterns', 'all']],
     'get-file-logger-docs': ['topic', ['usage', 'levels', 'output', 'configuration', 'patterns', 'all']],
     'get-error-class-docs': ['errorClass', ['ApiError', 'ValidationError', 'InvalidValueError', 'UnauthenticatedUserError', 'ServerError', 'all']],
@@ -891,12 +937,14 @@ const VALID_BUILDS = [
     ['build-api-response', { type: 'success', data: { id: 1 }, message: 'Created.' }, (o) => o.statusCode === 200 && o.body.message === 'Created.' && o.producedBy],
     ['build-api-response', { type: 'success' }, (o) => o.statusCode === 200],
     ['build-api-response', { type: 'unauthenticated' }, (o) => o.statusCode === 401 && o.body.errorCode === 'unauthenticated'],
-    ['build-api-response', { type: 'server-error', error: 'DB down' }, (o) => o.statusCode === 500 && o.body.serverError.message === 'DB down'],
-    ['build-api-error', { errorClass: 'UnauthenticatedUserError', message: 'x' }, (o) => o.code === 401 && o.errorResponse === null],
-    ['build-api-error', { errorClass: 'ServerError', message: 'x' }, (o) => o.code === 500 && o.errorResponse === null],
-    ['build-client-response', { responseClass: 'ApiResponse', data: { id: 1 }, message: 'ok' }, (o) => o.methods.getData.id === 1 && o.snippet],
-    ['build-client-response', { responseClass: 'ApiErrorResponse', error: 'bad', errors: { e: ['m'] }, errorCode: 'E1' }, (o) => o.methods.getErrorCode === 'E1'],
-    ['build-file-log-entry', { level: 'info', message: 'hello', metadata: { userId: 1 } }, (o) => o.fileEntry.userId === 1 && o.snippet],
+    ['build-api-response', { type: 'server-error', error: 'DB down' }, (o) => o.statusCode === 500 && o.body.message === 'Internal Server Error' &&
+      !o.body.serverError &&
+      o.withYourMessage.body.message === 'DB down'],
+    ['build-api-error', { errorClass: 'UnauthenticatedUserError', message: 'x' }, (o) => o.status === 401 && o.code === 'unauthenticated' && o.errors === null],
+    ['build-api-error', { errorClass: 'ServerError', message: 'x' }, (o) => o.status === 500 && o.errors === null],
+    ['build-client-response', { status: 200, body: { data: { id: 1 }, message: 'ok' } }, (o) => o.outcome === 'success' && o.result.data.id === 1 && o.snippet],
+    ['build-client-response', { status: 400, body: { message: 'bad', errorCode: 'E1', errors: { e: ['m'] } } }, (o) => o.outcome === 'error' && o.error.code === 'E1' && o.error.errors.e[0] === 'm'],
+    ['build-file-log-entry', { level: 'info', message: 'hello', metadata: { userId: 1 } }, (o) => o.entry.userId === 1 && o.snippet],
     ['build-console-log', { type: 'success', message: 'ok' }, (o) => o.consoleOutput === '✓  ok' && o.snippet],
     ['build-console-log', { type: 'warning', message: 'w' }, (o) => o.snippet.includes("type: 'warn'")],
     ['build-crypto-snippet', { operation: 'jwe-decrypt' }, (o) => o.snippet.includes('jweDecrypt')],
@@ -918,27 +966,50 @@ await scenario('G4', 'Repeated calls return identical documentation', async () =
 
 begin('Previously failed findings from the evaluation report')
 const FINDINGS = [
-    ['B2', 'Logger docs use the form that keeps the error', async () => { const t = await text('get-file-logger-docs', { topic: 'patterns' }); return (!t.includes('{ error }') && t.includes('error as Error')) || 'shows { error }' }],
-    ['B2', 'Preview invents no stack for { error }', async () => { const o = await json('build-file-log-entry', { level: 'error', message: 'x', metadata: { error: 'e' } }); return (!o.fileEntry.stack && JSON.stringify(o.notes ?? '').includes('{}')) || 'invented stack, no warning' }],
+    ['B2', 'Logger docs log request errors once, with logServerError', async () => { const t = await text('get-file-logger-docs', { topic: 'patterns' })
+      return (t.includes('onServerError: logServerError') && t.includes('app.use(requestLogger)')) || 'no logServerError setup' }],
+    ['B2', 'Preview writes a caught Error under error, with its stack', async () => { const o = await json('build-file-log-entry', { level: 'error', message: 'x', errorMessage: 'e' })
+      return (
+        (o.entry.error?.stack?.includes('Error: e') && o.entry.message === 'x') || 'error missing from the preview'
+      )
+    }],
     ['B3', 'No client example uses if (res.getError()) to detect failure', async () => !/if \(res\.getError\(\)\)/.test(blocks(await text('get-client-docs', { topic: 'all' })).join()) || 'still recommended'],
     ['B3', 'Client POST examples send Content-Type', async () => !/method: 'POST',\s*\n?\s*body/.test(await text('get-client-docs', { topic: 'all' })) || 'an example omits it'],
     ['B3', '"always defined" claims are gone', async () => !(await text('get-client-docs', { topic: 'all' })).includes('always defined') || 'still claimed'],
-    ['B5', 'server-error preview warns about stack traces', async () => JSON.stringify(await json('build-api-response', { type: 'server-error' })).includes('stack trace') || 'no warning'],
-    ['B5', 'Docs explain setCallback and ServerError', async () => { const t = await text('get-response-docs', { pattern: 'server-error' }); return (t.includes('setCallback') && t.includes('ServerError')) || 'not covered' }],
+    ['B5', 'server-error preview hides the error and explains exposeServerError', async () => {
+      const o = await json('build-api-response', { type: 'server-error' })
+      return (
+        (!o.body.serverError && o.notes.join(' ').includes('exposeServerError: true')) || 'serverError sent, or no note'
+      )
+    }
+  ],
+    ['B5', 'Docs explain onServerError and ServerError', async () => { const t = await text('get-response-docs', { pattern: 'server-error' })
+      return (t.includes('onServerError') && t.includes('ServerError')) || 'not covered' }],
     ['B7', 'Docs say auth tokens never expire', async () => (await text('get-crypto-docs', { topic: 'auth-token' })).includes('never expire') || 'not stated'],
-    ['B7', 'Decrypt snippet doesn\'t imply expiry', async () => !(await json('build-crypto-snippet', { operation: 'auth-token-decrypt' })).snippet.includes('invalid, expired') || 'implies expiry'],
+    ['B7',
+    "Decrypt snippet doesn't imply expiry", async () => !(await json('build-crypto-snippet', { operation: 'auth-token-decrypt' })).snippet.includes('invalid, expired') || 'implies expiry'],
     ['B8', 'Unauthenticated default is 401', async () => (await text('get-response-docs', { pattern: 'unauthenticated' })).includes('default 401') || 'says 500'],
-    ['B9', 'Repeated field keeps both messages', async () => (await json('build-api-error', { errorClass: 'ValidationError', message: 'm', fields: [{ field: 'a', message: '1' }, { field: 'a', message: '2' }] })).errorResponse.errors.a.length === 2 || 'keeps the last only'],
+    ['B9', 'Repeated field keeps both messages', async () => (await json('build-api-error', { errorClass: 'ValidationError', message: 'm', fields: [{ field: 'a', message: '1' }, { field: 'a', message: '2' }] })).errors.a.length === 2 || 'keeps the last only'],
     ['B9', 'InvalidValueError keeps the given message', async () => (await json('build-api-error', { errorClass: 'InvalidValueError', message: 'bad', fields: [{ field: 'a', message: 'other' }] })).message === 'bad' || 'replaced'],
-    ['B10', 'silly preview says nothing is written', async () => (await json('build-file-log-entry', { level: 'silly', message: 'x' })).fileEntry === null || 'previews an entry'],
-    ['B11', 'Empty errors preview matches the real body', async () => { const o = await json('build-api-response', { type: 'validation-error', errors: {} }); return same(o.body, { errors: {} }) || JSON.stringify(o.body) }],
+    ['B10', 'silly preview says nothing is written', async () => (await json('build-file-log-entry', { level: 'silly', message: 'x' })).entry === null || 'previews an entry'],
+    ['B11', 'Empty errors preview matches the real body', async () => { const o = await json('build-api-response', { type: 'validation-error', errors: {} })
+      return (
+        same(o.body, { errors: {}, message: 'Validation failed', error: 'Validation failed' }) || JSON.stringify(o.body)
+      )
+    }],
     ['B13', 'Snippets check process.env', async () => !/\(process\.env\.\w+[,)]/.test((await json('build-crypto-snippet', { operation: 'jwt-sign', keyType: 'symmetric' })).snippet) || 'bare process.env'],
     ['B14', 'jweEncrypt options documented as required together', async () => (await text('get-crypto-docs', { topic: 'jwe' })).includes('options?: { alg: string; enc: string }') || 'shown as optional'],
     ['B15', 'Crypto install names uuid', async () => (await text('get-crypto-docs', { topic: 'overview' })).includes('jose uuid') || 'omits uuid'],
     ['B16', 'Void-return 404 documented', async () => (await text('search-docs', { query: 'handler returns nothing 404' })).includes('404') || 'not found'],
-    ['B16', 'setError replacing fields documented', async () => /Replaces everything/.test(await text('get-error-class-docs', { errorClass: 'all' })) || 'not stated'],
-    ['B17', 'Key generation documented', async () => { const t = await text('get-crypto-docs', { topic: 'all' }); return (t.includes('openssl') && t.includes('generateKeyPairSync')) || 'not covered' }],
-    ['Low', 'get-response-docs has an all option', async () => { const o = await call('get-response-docs', { pattern: 'all' }); return !o.isError || 'rejected' }],
+    ['B16', 'Collector documents addError only', async () => {
+      const t = await text('get-error-class-docs', { errorClass: 'all' })
+      return (t.includes('addError') && !t.includes('setError(key')) || 'documents a removed method'
+    }
+  ],
+    ['B17', 'Key generation documented', async () => { const t = await text('get-crypto-docs', { topic: 'all' })
+      return (t.includes('openssl') && t.includes('generateKeyPairSync')) || 'not covered' }],
+    ['Low', 'get-response-docs has an all option', async () => { const o = await call('get-response-docs', { pattern: 'all' })
+      return !o.isError || 'rejected' }],
     ['Low', 'No README link returning 404', async () => (await fetch(new URL(url).origin)).status !== 404 || 'home page is 404'],
     ['Low', 'Auth example imports what it uses', async () => (await text('get-crypto-docs', { topic: 'auth-token' })).includes("import { UnauthenticatedUserError } from '@qnx/errors'") || 'missing import']
 ]

@@ -2,7 +2,7 @@ import { maskSource, lineOfIndex, findClosingParen, limitedMatches } from './sou
 
 export const legacyPatterns = ['callback-query', 'callback-try-catch', 'promise-chain', 'express-next'] as const
 
-export type LegacyPattern = typeof legacyPatterns[number]
+export type LegacyPattern = (typeof legacyPatterns)[number]
 
 export interface Conversion {
     line: number
@@ -61,33 +61,42 @@ function convertSuccess(status: number, payload: string) {
 
 function convertError(status: number, payload: string) {
     const isObject = payload.startsWith('{')
-    const text = (isObject ? readProperty(payload, 'error') ?? readProperty(payload, 'message') : payload) || "'Request failed'"
+    const text = (isObject ? (readProperty(payload, 'error') ?? readProperty(payload, 'message'))
+            : payload) || "'Request failed'"
     const usesCaughtMessage = /\.message\b/.test(text)
 
     if (status === 401) {
         return {
             becomes: `throw new UnauthenticatedUserError(${text})`,
-            note: 'The body becomes `{ errorCode: \'unauthenticated\', message: \'Unauthenticated\' }`: your message is not sent.'
+            note: "The body becomes `{ message, error, errorCode: 'unauthenticated' }` with your message."
         }
     }
     if (status >= 500 && usesCaughtMessage) {
         return {
-            becomes: 'remove this: let the error propagate, or log it and throw new ServerError(\'A safe message\')',
-            note: 'A plain error that propagates responds 500 with its message and stack trace. `ServerError` sends only the message you choose.'
+            becomes:
+                "remove this: let the error propagate, or log it and throw new ServerError('A safe message')",
+            note: 'A plain error that propagates responds 500 with the safe `serverErrorMessage` ("Something went wrong. Please try again.") and is passed to `onServerError`. `ServerError` sends the message you choose.'
         }
     }
     if (status === 500) {
-        return { becomes: `throw new ServerError(${text})`, note: 'Sends `{ message }`. Log the original error first: `setCallback` isn\'t called for this class.' }
+        return { becomes: `throw new ServerError(${text})`, note: "Sends `{ message, error, errorCode: 'server_error' }`. Pass the original error as `{ cause }`: every 5xx, ServerError included, goes to `onServerError`, which logs with console.error by default."
+        }
     }
-    if (status === 400 || status === 422) {
+    if (status === 422) {
+        return {
+            becomes: `throw new ApiError(${text}, { status: 422, errors: { fieldName: [${text}] } })`,
+            note: "Keeps status 422: validation errors are 400 and the status is fixed in 1.0, so use ApiError for a 422. Replace fieldName with the invalid field. The body becomes `{ message, error, errorCode: 'unprocessable_entity', errors }`."
+        }
+    }
+    if (status === 400) {
         return {
             becomes: `throw new InvalidValueError(${text}, { key: 'fieldName' })`,
-            note: `Replace fieldName with the invalid field. The body becomes \`{ errors, error }\`.${status === 422 ? ' Validation responses are 400 unless you call `setErrorCodes({ VALIDATION_ERROR_CODE: 422 })` at startup, so use `throw new ApiError(message, 422)` for this route only.' : ''}`
+            note: `Replace fieldName with the invalid field. The body becomes \`{ message, error, errorCode: 'validation_failed', errors }\`.`
         }
     }
     return {
-        becomes: `throw new ApiError(${text}, ${status})`,
-        note: `Keeps status ${status}. The body becomes \`{ message }\`${isObject && readProperty(payload, 'error') ? ', not `{ error }`' : ''}.`
+        becomes: `throw new ApiError(${text}, { status: ${status} })`,
+        note: `Keeps status ${status}. The body becomes \`{ message, error, errorCode }\`, with errorCode from the status text.`
     }
 }
 
@@ -129,13 +138,15 @@ export function analyzeLegacyRoute(code: string): LegacyAnalysis {
             original: match[0],
             becomes: status < 400
                 ? `return ApiResponse.getInstance().setStatusCode(${status}).setMessage('...')`
-                : `throw new ApiError('...', ${status})`,
+                : `throw new ApiError('...', { status: ${status} })`,
             note: `Keeps status ${status}. Express sent its status text as plain text; this sends JSON.`
         })
     }
 
     if (patterns.has('express-next')) {
-        notes.add('`asyncValidatorHandler` never calls your app\'s error handler. If it logs or sanitises errors, keep `next(err)` in a catch block, or errors and their stack traces go to the client.')
+        notes.add(
+            "`asyncValidatorHandler` never calls your app's error handler. If it logs errors, move that to `setResponseOptions({ onServerError })`, or keep `next(err)` in a catch block."
+        )
     }
     if (patterns.has('callback-query')) {
         notes.add('`await` needs a promise-based query: use `mysql2/promise`, `pool.promise()` or `util.promisify`.')
@@ -144,7 +155,7 @@ export function analyzeLegacyRoute(code: string): LegacyAnalysis {
         notes.add('Keep other `res` calls such as `redirect`, `render`, `cookie` or `setHeader` as they are, and `return` the result of any that sends a response. Returning nothing would call `next()`.')
     }
     if (conversions.some(({ becomes }) => becomes.includes('remove this'))) {
-        notes.add('Removing a catch block sends unexpected errors to the client with their stack trace. See `safeHandler` in get-response-docs { "pattern": "server-error" }.')
+        notes.add('Without the catch block, unexpected errors respond 500 with a safe message and are passed to `onServerError`, which logs them with console.error unless you set your own at startup. See get-response-docs { "pattern": "server-error" }.')
     }
     if (conversions.length > 0) {
         notes.add('Add the imports each conversion uses: `asyncValidatorHandler`, `initializeApiResponse` and `ApiResponse` from `@qnx/response`, and error classes from `@qnx/errors`.')

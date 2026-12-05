@@ -1,0 +1,65 @@
+{
+  "name": "@qnx/pino",
+  "description": "A ready-to-use pino logger for Express: production defaults, redaction, request context and one entry per request, with errors from @qnx/response",
+  "author": "Yatendra Kushwaha <https://github.com/yatendra121>",
+  "version": "0.8.19",
+  "license": "MIT",
+  "funding": "https://github.com/sponsors/yatendra121",
+  "homepage": "https://github.com/yatendra121/qnx/tree/main/packages/pino",
+  "files": [
+    "dist"
+  ],
+  "keywords": [
+    "logger",
+    "pino",
+    "logging",
+    "request logging",
+    "error logging",
+    "express",
+    "structured logging",
+    "redaction"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/yatendra121/qnx.git",
+    "directory": "packages/pino"
+  },
+  "main": "./dist/pino.cjs",
+  "module": "./dist/pino.mjs",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/pino.mjs"
+      },
+      "require": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/pino.cjs"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "sideEffects": false,
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.lib.json --noEmit && vite build && dts-bundle-generator --config ./dts-bundle-generator.config.ts && node ../../tools/scripts/esm-declarations.mjs dist",
+    "test": "vitest",
+    "test:package": "nx test-package pino",
+    "test:coverage": "vitest run --coverage",
+    "lint:scripts": "eslint . --ext .ts",
+    "format:scripts": "prettier . --write",
+    "format": "npm run format:scripts"
+  },
+  "peerDependencies": {
+    "pino": "^9.0.0 || ^10.0.0",
+    "pino-pretty": ">=11.0.0"
+  },
+  "peerDependenciesMeta": {
+    "pino-pretty": {
+      "optional": true
+    }
+  }
+}

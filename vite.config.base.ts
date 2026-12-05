@@ -23,7 +23,8 @@ export function vitestModuleCachePath(project: string) {
 }
 
 export function collectViteConfig(packageJson: any, dirName: string, option = {}) {
-    const { rolldownOptions } = option as any
+    // `formats` leaves out builds a package doesn't need, such as the browser IIFE for a Node-only one.
+    const { rolldownOptions, formats = ['es', 'cjs', 'iife'] } = option as any
     const getPackageName = (): string => {
         return packageJson.name.substring(5)
     }
@@ -53,7 +54,7 @@ export function collectViteConfig(packageJson: any, dirName: string, option = {}
             lib: {
                 entry: resolve(dirName, 'src/index.ts'),
                 name: getPackageNameCamelCase(),
-                formats: ['es', 'cjs', 'iife'],
+                formats,
                 fileName: (format) => fileName[format]
             },
             rolldownOptions

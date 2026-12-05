@@ -1,5 +1,4 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { errorCodes } from '@qnx/errors'
 import { z } from 'zod'
 import { readOnlyTool, textResult } from './shared'
 
@@ -20,16 +19,18 @@ const patterns = [
     'all'
 ] as const
 
-type Pattern = Exclude<typeof patterns[number], 'all'>
+type Pattern = Exclude<(typeof patterns)[number], 'all'>
 
-const examples: Record<Pattern, { description: string; code: string; language?: string }> = {
-    'install': {
-        description: 'Express 4 or 5, zod 4 and @qnx/errors 0.8.8 or later are peer dependencies. Installing alongside zod 3 fails with ERESOLVE.',
+/** `notes` is markdown shown after the code block. */
+const examples: Record<Pattern, { description: string; code: string; language?: string; notes?: string }> = {
+    install: {
+        description: 'Express 4 or 5 and @qnx/errors 1.x are peer dependencies; @types/express is an optional peer for TypeScript. Any Standard Schema library (zod 4, valibot, ArkType) works for validation; none is required.',
         language: 'bash',
-        code: `npm install @qnx/response @qnx/errors express zod@4`
+        code: `npm install @qnx/response @qnx/errors express
+npm install -D @types/express # TypeScript only`
     },
     'async-handler': {
-        description: 'Wrap any Express route with asyncValidatorHandler. Return a value to respond, or throw to send an error. It catches @qnx/errors classes, ZodError and any other error, and sends the matching response. See handler-return-values for what each return does, and server-error before shipping: unexpected errors reach the client with their stack trace.',
+        description: 'Wrap any Express route with asyncValidatorHandler. Return a value to respond, or throw to send an error. It catches @qnx/errors classes, ZodError and any other error, and sends the matching response. See handler-return-values for what each return does, zod-validation to validate the request before it runs, and server-error to log and convert unexpected errors.',
         code: `// BEFORE: callback-style with manual error handling
 router.get('/users', (req, res) => {
     connection.query('SELECT * FROM users', (err, rows) => {
@@ -67,31 +68,42 @@ router.post('/users', asyncValidatorHandler(async (req) => {
 
 | Your function | Result |
 | --- | --- |
-| Returns an \`ApiResponse\` | Sends it |
+| Returns an \`ApiResponse\` | Sends it with its own status |
 | Returns any other value, including \`null\`, \`0\` or \`''\` | 200 \`{ data: value }\` |
-| Returns the result of \`res.json(...)\` or an \`*ApiResponse(res)\` call | Already sent, nothing more happens |
-| Returns nothing or \`undefined\` | Calls \`next()\`, and if no later route matches, Express sends an **HTML 404** |
+| Returns \`res\` (\`return res.status(202).send(...)\`) | Already sent, nothing more happens |
+| Returns nothing, in a route (\`router.get\`, \`router.delete\`, ...) | **204 No Content** |
+| Returns nothing, in middleware mounted with \`app.use()\` or \`router.use()\` | The next handler runs, as if it called \`next()\` |
+| Calls \`next()\` | Nothing is sent: the next handler owns the response |
 
-The last row is the usual cause of a \`DELETE\` or side-effect-only route returning 404 ("Cannot DELETE /items/1"), even though the work was done. Always return something.`,
+Express sets \`req.route\` only while a route runs, which is how the two "returns nothing" rows are told apart. Middleware placed in a route before its handler (\`router.get('/x', auth, handler)\`) is part of the route, so it must call \`next()\`.`,
         code: `import { asyncValidatorHandler, initializeApiResponse } from '@qnx/response'
+import { UnauthenticatedUserError } from '@qnx/errors'
 
-// ❌ Does the work, then responds with an HTML 404
+// 204 No Content
 router.delete('/items/:id', asyncValidatorHandler(async (req) => {
     await Item.delete(req.params.id)
 }))
 
-// ✅ Responds 200 { message: 'Deleted.' }
+// 200 { message: 'Deleted.' }
 router.delete('/items/:id', asyncValidatorHandler(async (req) => {
     await Item.delete(req.params.id)
     return initializeApiResponse().setMessage('Deleted.')
 }))
 
-// ✅ Returning nothing is right for middleware that continues to the next handler
+// Mounted with use(): returning nothing continues to the routes below
 router.use(asyncValidatorHandler(async (req) => {
+    const user = await loadUser(req)
+    if (!user) throw new UnauthenticatedUserError()
+    req.user = user
+}))
+
+// In a route, before its handler: call next()
+router.get('/me', asyncValidatorHandler(async (req, _res, next) => {
     req.user = await loadUser(req)
-}))`
+    next()
+}), showProfile)`
     },
-    'success': {
+    success: {
         description: 'Return a success response (HTTP 200). Raw return values are auto-wrapped in { data: ... }. Use initializeApiResponse() to include a message or control the shape.',
         code: `import { initializeApiResponse, ApiResponse } from '@qnx/response'
 
@@ -107,193 +119,207 @@ return initializeApiResponse().setMessage('Deleted.')
 // Custom status code
 return ApiResponse.getInstance().setStatusCode(201).setData(item)
 
-// Additional fields → { meta: { total: 10 }, data: { id: 1 } }
+// Additional fields → { data: { id: 1 }, meta: { total: 10 } }
 return ApiResponse.getInstance()
     .setData({ id: 1 })
     .setAdditional({ meta: { total: 10 } })`
     },
     'validation-error': {
-        description: 'Throw a multi-field validation error from inside asyncValidatorHandler. Status: VALIDATION_ERROR_CODE (default 400). Body: { errors: { field: [msg] }, error: firstMsg }. Recommended: throw ValidationError — works from anywhere in the call stack, not just route handlers. Its own message never reaches the client.',
-        code: `// ✅ Recommended — throw from anywhere inside asyncValidatorHandler
-import { ApiResponseErrorsValue, ValidationError } from '@qnx/errors'
+        description: 'Throw a multi-field validation error from inside asyncValidatorHandler. Status 400. Body: { message: firstMsg, error: firstMsg, errorCode: "validation_failed", errors: { field: [msg] } }. Throw ValidationError from anywhere in the call stack, not just route handlers. Its own message is only sent when there are no field errors. Each field takes one message or a list.',
+        code: `import { ValidationError } from '@qnx/errors'
 
-const errors = ApiResponseErrorsValue.getInstance()
-    .addError('email', 'Email is required.')
-    .addError('name', 'Name must be at least 2 characters.')
-    .getErrors()
-throw new ValidationError('Validation failed', { errRes: { errors } })
-// → { errors: { email: ['Email is required.'], name: ['Name must be...'] }, error: 'Email is required.' }
+throw new ValidationError('Validation failed', {
+    errors: { email: 'Email is required.', name: ['Too short.', 'Needs a capital letter.'] }
+})
+// → 400 { message: 'Email is required.', error: 'Email is required.', errorCode: 'validation_failed',
+//         errors: { email: ['Email is required.'], name: ['Too short.', 'Needs a capital letter.'] } }
 
-// Escape hatch — only for code outside asyncValidatorHandler (requires res)
-import { invalidApiResponse } from '@qnx/response'
-return invalidApiResponse(res, errors)`
+// Collecting errors from your own checks: a plain object
+const errors: Record<string, string[]> = {}
+if (!input.email) (errors.email ??= []).push('Email is required.')
+if (Object.keys(errors).length > 0) throw new ValidationError('Validation failed', { errors })
+
+// Outside asyncValidatorHandler (plain Express middleware), send it without throwing
+import { errorApiResponse } from '@qnx/response'
+return errorApiResponse(res, new ValidationError('Validation failed', { errors }))`
     },
     'invalid-value': {
-        description: 'Throw a single-field validation error from inside asyncValidatorHandler. Status: VALIDATION_ERROR_CODE (default 400). Body: { errors: { field: [msg] }, error: msg }. Recommended: throw InvalidValueError — works from anywhere in the call stack, not just route handlers.',
-        code: `// ✅ Recommended — throw from anywhere inside asyncValidatorHandler
-import { InvalidValueError } from '@qnx/errors'
+        description: 'Throw a single-field validation error from inside asyncValidatorHandler. Status 400. Body: { message: msg, error: msg, errorCode: "validation_failed", errors: { field: [msg] } }. Throw InvalidValueError from anywhere in the call stack, not just route handlers.',
+        code: `import { InvalidValueError } from '@qnx/errors'
 
 throw new InvalidValueError('Email is required.', { key: 'email' })
-// → { errors: { email: ['Email is required.'] }, error: 'Email is required.' }
-
-// ⚠️ Deprecated — throwInvalidValueApiResponse and invalidValueApiResponse
-// produce the same response; use InvalidValueError instead.`
+// → 400 { message: 'Email is required.', error: 'Email is required.', errorCode: 'validation_failed', errors: { email: ['Email is required.'] } }`
     },
     'custom-error': {
-        description: 'Throw an error with a custom HTTP status code, such as 404 or 409, from inside asyncValidatorHandler. ApiError responds with the given status and { message }; pass errRes to also include field errors. The status must be between 100 and 999, or Express throws and the request falls through to your app\'s error handler.',
-        code: `import { ApiError } from '@qnx/errors'
+        description: 'Throw an error with another HTTP status from inside asyncValidatorHandler. @qnx/errors has BadRequestError (400), NotFoundError (404), ForbiddenError (403), ConflictError (409) and TooManyRequestsError (429), each with a default message and errorCode. For any other status, ApiError responds with the given status and { message, error, errorCode }; errorCode is the code you pass, or one from the status text, such as "unprocessable_entity" for 422. Pass { errors } to also include field errors. Extend ApiError for your own classes: the class name becomes the error\'s name. The status must be an integer from 400 to 599, or the constructor throws a RangeError.',
+        code: `import { ApiError, ConflictError, ForbiddenError, NotFoundError } from '@qnx/errors'
+import type { ApiErrorOptions } from '@qnx/errors'
 
-// Custom status code → 404 { message: 'User not found.' }
-throw new ApiError('User not found.', 404)
+// Built in → 404 { message: 'User not found.', error: 'User not found.', errorCode: 'not_found' }
+throw new NotFoundError('User not found.')
+throw new ForbiddenError() // 403 'You do not have permission to do this.', errorCode 'forbidden'
+throw new ConflictError('Email is taken.', { errors: { email: 'Email is taken.' } }) // 409
 
-// With field errors → 409 { errors: { email: [...] }, error: 'Email already exists.', message: 'Conflict detected.' }
-throw new ApiError('Conflict detected.', 409, {
-    errRes: { errors: { email: ['Email already exists.'] } }
-})`
+// Any status → 423 { message: 'Account locked.', error: 'Account locked.', errorCode: 'locked' }
+throw new ApiError('Account locked.', { status: 423 })
+
+// With field errors → 409 { message: 'Conflict detected.', error: 'Conflict detected.', errorCode: 'conflict', errors: { email: [...] } }
+throw new ApiError('Conflict detected.', {
+    status: 409,
+    errors: { email: ['Email already exists.'] }
+})
+
+// With a code → 429 { message, error, errorCode: 'rate_limited' }
+throw new ApiError('Too many requests.', { status: 429, code: 'rate_limited' })
+
+// Your own class, no this.name needed
+class PaymentRequiredError extends ApiError {
+    constructor(message = 'Upgrade your plan to continue.', options: ApiErrorOptions = {}) {
+        super(message, { ...options, status: 402, code: options.code ?? 'payment_required' })
+    }
+}
+throw new PaymentRequiredError()`
     },
     'throw-validation': {
         description: 'Quick reference: which error class to throw for each case inside asyncValidatorHandler.',
-        code: `import { ApiResponseErrorsValue, InvalidValueError, ValidationError } from '@qnx/errors'
+        code: `import { InvalidValueError, ValidationError } from '@qnx/errors'
 
 // ✅ Single field — use InvalidValueError
 throw new InvalidValueError('Email is required.', { key: 'email' })
-// → getErrorResponse() = { errors: { email: ['Email is required.'] } }
+// → error.errors = { email: ['Email is required.'] }
 
-// ✅ Multiple fields — use ValidationError
-const errors = ApiResponseErrorsValue.getInstance()
-    .addError('email', 'Email is required.')
-    .addError('name', 'Name is required.')
-    .getErrors()
-throw new ValidationError('Validation failed', { errRes: { errors } })
-// → getErrorResponse() = { errors: { email: [...], name: [...] } }
+// ✅ Multiple fields — use ValidationError with a plain object
+throw new ValidationError('Validation failed', {
+    errors: { email: 'Email is required.', name: 'Name is required.' }
+})
+// → error.errors = { email: ['Email is required.'], name: ['Name is required.'] }
 
-// ⚠️ Use addError to collect errors. setError replaces everything collected so far,
-// including other fields, so two setError calls keep only the last one.
-
-// ⚠️  throwInvalidValueApiResponse is deprecated — throw new InvalidValueError instead`
+// ✅ The request body, query or params — pass schemas instead: see zod-validation`
     },
     'zod-validation': {
-        description: 'Use Zod schema parsing inside asyncValidatorHandler. ZodErrors are caught automatically and converted to { errors: { "field.path": [msg] }, error: firstMsg }. Nested paths use dot notation. A failure on the whole value, such as a missing request body, uses the key "". Requires zod 4 and a JSON body parser such as express.json().',
-        code: `import z from 'zod'
+        description: 'Pass schemas for body, query and params as the first argument of asyncValidatorHandler. They are checked before your function runs: an invalid request gets 400 { message: firstMsg, error: firstMsg, errors: { "field.path": [msg] } } with the errors of every part, and your function receives req.body, req.query and req.params as the schemas\' typed output, with defaults and coercions applied. Any Standard Schema works: zod 4, zod/mini, valibot, ArkType. A ZodError thrown inside the function, for example from schema.parse(), gets the same 400. Nested paths use dot notation. A failure on the whole value, such as a missing request body, uses the key "". Needs a JSON body parser such as express.json().',
+        code: `import { z } from 'zod'
 import { asyncValidatorHandler, initializeApiResponse } from '@qnx/response'
 
-const UserSchema = z.object({
-    name: z.string(),
-    email: z.string().email(),
-    addresses: z.array(z.string())
+const createUser = z.object({
+    name: z.string().min(2),
+    email: z.email(),
+    addresses: z.array(z.string()).default([])
 })
+const idParams = z.object({ id: z.coerce.number().int() })
 
-router.post('/users', asyncValidatorHandler(async (req) => {
-    const data = UserSchema.parse(req.body) // ZodError auto-caught → { errors: { email: [...] }, error: '...' }
-    return initializeApiResponse().setData(data).setMessage('User created successfully.')
+router.post('/users', asyncValidatorHandler({ body: createUser }, async (req) => {
+    const user = await User.create(req.body) // { name: string; email: string; addresses: string[] }
+    return initializeApiResponse().setStatusCode(201).setData(user).setMessage('User created.')
+}))
+
+router.get('/users/:id', asyncValidatorHandler({ params: idParams }, async (req) => {
+    return User.findById(req.params.id) // req.params.id is a number
 }))
 // Nested errors use dot notation: 'addresses.1', 'posts.0.tagUsers.2'
 // "expected object, received undefined" means req.body is empty: the client sent no
 // Content-Type: application/json header, or express.json() isn't installed.`
     },
-    'unauthenticated': {
-        description: `Return an unauthenticated response. Status: UNAUTHENTICATED_USER_ERROR_CODE (default ${errorCodes.UNAUTHENTICATED_USER_ERROR_CODE}). Body: always { errorCode: "unauthenticated", message: "Unauthenticated" }. The message you pass to UnauthenticatedUserError isn't sent to the client.`,
-        code: `import { unauthenticateApiResponse } from '@qnx/response'
+    unauthenticated: {
+        description: `Send an unauthenticated response. Status: 401. Throwing UnauthenticatedUserError sends { message, error, errorCode: "unauthenticated" } with the message you pass, or "Unauthenticated" without one.`,
+        code: `import { errorApiResponse } from '@qnx/response'
 import { UnauthenticatedUserError } from '@qnx/errors'
 
-// Direct response
-return unauthenticateApiResponse(res)
+// ✅ Throw — asyncValidatorHandler catches UnauthenticatedUserError automatically.
+// → 401 { message: 'Session expired.', error: 'Session expired.', errorCode: 'unauthenticated' }
+throw new UnauthenticatedUserError('Session expired.')
 
-// Or throw — asyncValidatorHandler catches UnauthenticatedUserError automatically.
-// 'Not authenticated' is only visible in your own code and logs.
-throw new UnauthenticatedUserError('Not authenticated')`
+// In plain Express middleware → 401 { message: 'Unauthenticated', error: 'Unauthenticated', errorCode: 'unauthenticated' }
+return errorApiResponse(res, new UnauthenticatedUserError())`
     },
     'server-error': {
-        description: `**Unexpected errors reach the client.** Any error that isn't a @qnx/errors class or a ZodError is sent with its message and full stack trace, including file paths, in every environment. It can't be turned off. Handle this before going to production.
+        description: `Any error that isn't an \`ApiError\`, a ZodError or a body-parser error is unexpected: it's sent as a 500 with only \`serverErrorMessage\` ("Something went wrong. Please try again."), and passed to \`onServerError\`. Its message and stack are sent as \`serverError\` only if you turn on \`exposeServerError\`, which is for development.
 
-| You throw | Status | Body | \`setCallback\` logger called |
+| You throw | Status | Body | \`onServerError\` called |
 | --- | --- | --- | --- |
-| \`new Error('...')\`, or any other unknown value | ${errorCodes.SERVER_ERROR_CODE} | \`{ serverError: { name, message, stack } }\` | Yes |
-| \`new ServerError('Safe text')\` | ${errorCodes.SERVER_ERROR_CODE} | \`{ message: 'Safe text' }\` | No, log it yourself |
-| \`new ApiError('Safe text', 503)\` | 503 | \`{ message: 'Safe text' }\` | No, log it yourself |
+| \`new Error('...')\`, or any other unknown value | 500 | \`{ message, error, errorCode: 'server_error' }\`, plus \`serverError: { name, message, stack }\` with \`exposeServerError: true\` | Yes |
+| An error \`mapError\` converts to a 4xx, such as a database unique violation | The \`ApiError\`'s status | The \`ApiError\`'s body | No |
+| \`new ServerError('Safe text')\` | 500 | \`{ message: 'Safe text', error: 'Safe text', errorCode: 'server_error' }\` | Yes, like every 5xx |
+| \`new ApiError('Safe text', { status: 503 })\` | 503 | \`{ message: 'Safe text', error: 'Safe text', errorCode: 'service_unavailable' }\` | Yes, like every 5xx |
 
-Use \`setCallback\` once at startup to log unexpected errors. To stop them reaching clients, wrap your routes as below: errors written for the client pass through, and anything else is logged and replaced with a generic 500.`,
-        code: `import { asyncValidatorHandler, setCallback } from '@qnx/response'
-import { ApiError, ServerError } from '@qnx/errors'
-import { logger } from '@qnx/winston'
-import { ZodError } from 'zod'
-import type { NextFunction, Request, Response } from 'express'
+Configure it once at startup with \`setResponseOptions\`. Handlers then need no try/catch: \`mapError\` converts errors from other libraries in one place, and \`onServerError\` logs the rest with the request. Without \`onServerError\`, unexpected errors are logged with \`console.error\`.`,
+        code: `import { setResponseOptions } from '@qnx/response'
+import { ApiError } from '@qnx/errors'
+// Or from '@qnx/pino', with app.use(requestLogger(logger))
+import { logServerError } from '@qnx/winston'
 
-// Logging only: the client still receives the stack trace
-setCallback({
-    logger: {
-        serverError: (error) => {
-            logger.error('Unhandled route error', error)
-        }
+const uniqueMessages: Record<string, string> = {
+    users_email_unique: 'An account with this email already exists.'
+}
+
+// Database errors become ApiErrors here, so services and handlers need no try/catch.
+// drizzle and other ORMs wrap the driver's error in \`cause\`.
+const mapDatabaseError = (error: unknown) => {
+    const pg = ((error as { cause?: unknown })?.cause ?? error) as { code?: string; constraint_name?: string }
+    if (pg?.code === '23505') {
+        return new ApiError(uniqueMessages[pg.constraint_name ?? ''] ?? 'This record already exists.', { status: 409 })
     }
-})
+    return undefined // anything else stays a 500
+}
 
-// Keeps details on the server. Use it in place of asyncValidatorHandler.
-type Route = (req: Request, res: Response, next: NextFunction) => Promise<unknown>
+setResponseOptions({
+    exposeServerError: process.env.NODE_ENV === 'development', // stack traces only while developing
+    serverErrorMessage: 'Something went wrong. Please try again.',
+    mapError: mapDatabaseError,
+    onServerError: logServerError // with app.use(requestLogger), logged in the request's entry
+})`,
+        notes: `Register \`notFoundHandler\` and \`apiErrorHandler\` after your routes. Unmatched routes get 404 { message: 'Route not found.', error, errorCode: 'not_found' }, and errors from body-parser (malformed JSON → 400, body too large → 413), plain middleware and \`next(error)\` get the same responses as in a handler:
 
-export const safeHandler = (route: Route) =>
-    asyncValidatorHandler(async (req, res, next) => {
-        try {
-            return await route(req, res, next)
-        } catch (err) {
-            if (err instanceof ApiError || err instanceof ZodError) throw err
-            logger.error('Unhandled route error', err as Error)
-            throw new ServerError('Internal server error')
-        }
-    })`
+\`\`\`ts
+import { apiErrorHandler, notFoundHandler } from '@qnx/response'
+
+app.use(express.json())
+app.use('/api', routes)
+app.use(notFoundHandler)
+app.use(apiErrorHandler)
+\`\`\``
     },
     'resource-route': {
-        description: 'Register standard CRUD routes on an Express router. Each provided method is wrapped in asyncValidatorHandler automatically, so the same return rules apply: a method that returns nothing responds with an HTML 404. Routes: GET /, GET /:id, POST /, PUT /:id, PUT /change-status/:id, DELETE /:id. Create responds 200 unless you ask for 201.',
-        code: `import { resourceRoute, initializeApiResponse, ApiResponse } from '@qnx/response'
-import { Router } from 'express'
+        description: 'resourceRoute was removed in 1.0. Register each route with router.get/post/put/delete and asyncValidatorHandler, which can then validate the request with schemas. A delete that returns nothing now sends 204.',
+        code: `// 0.x
+resourceRoute(router, { findAll, findOne, create, update, remove })
 
-const router = Router()
+// 1.0
+import { asyncValidatorHandler } from '@qnx/response'
 
-resourceRoute(router, {
-    findAll:      async (req) => items,                                              // GET    /
-    findOne:      async (req) => item,                                               // GET    /:id
-    create:       async (req) => ApiResponse.getInstance().setStatusCode(201)        // POST   /
-                      .setData(newItem).setMessage('Created successfully.'),
-    update:       async (req) => initializeApiResponse()                             // PUT    /:id
-                      .setData(updated).setMessage('Updated successfully.'),
-    changeStatus: async (req) => initializeApiResponse()                             // PUT    /change-status/:id
-                      .setMessage('Status updated.'),
-    remove:       async (req) => initializeApiResponse().setMessage('Deleted.')      // DELETE /:id
-})`
+router.get('/', asyncValidatorHandler(findAll))
+router.get('/:id', asyncValidatorHandler({ params: idParams }, findOne))
+router.post('/', asyncValidatorHandler({ body: createItem }, create))
+router.put('/:id', asyncValidatorHandler({ params: idParams, body: updateItem }, update))
+router.delete('/:id', asyncValidatorHandler({ params: idParams }, remove))`
     },
     'api-reference': {
         description: `Everything \`@qnx/response\` exports.
 
 | Export | Purpose |
 | --- | --- |
-| \`asyncValidatorHandler(fn)\` | Wraps a route: see handler-return-values |
-| \`resourceRoute(router, controller)\` | Registers CRUD routes: see resource-route |
+| \`asyncValidatorHandler(fn)\`, \`asyncValidatorHandler({ body, query, params }, fn)\` | Wraps a route or middleware: see handler-return-values. With schemas, validates the request first and types \`req\`: see zod-validation |
 | \`initializeApiResponse()\` / \`ApiResponse.getInstance()\` | Starts a response |
-| \`setCallback({ logger })\` | Registers \`logger.serverError(error)\`, called for unexpected errors only |
-| \`setResponseOptions({ exposeServerError, onServerError })\` | From 0.8.18. \`exposeServerError: false\` sends unexpected errors as 500 \`{ message: "Internal Server Error" }\`, without \`serverError\`. \`onServerError(error)\` is called for unexpected errors, instead of the \`setCallback\` logger. Type: \`ServerErrorHandler\` |
-| \`errorApiResponse(res, error)\` | Sends the response for any error, the way the handler does. Use it in plain Express code or error middleware |
-| \`invalidApiResponse(res, errors, statusCode?)\` | Sends a validation response without throwing |
-| \`unauthenticateApiResponse(res)\` | Sends the 401 response |
-| \`serverErrorApiResponse(res, error)\` | Sends 500 with \`serverError\`, including the stack, and doesn't call \`setCallback\` |
-| \`invalidValueApiResponse(res, key, message)\` | Deprecated: throw \`InvalidValueError\` |
-| \`throwInvalidValueApiResponse(key, message)\` | Deprecated: throw \`InvalidValueError\` |
-| \`ApiResponseErrorsValue\` | Deprecated copy: import it from \`@qnx/errors\` |
-| \`callbackObj\` | The current \`setCallback\` value. Internal |
-| \`errorFormatter({ msg })\` | Returns \`[msg]\`. Kept for express-validator style formatters |
+| \`setResponseOptions({ exposeServerError, onServerError, mapError, serverErrorMessage })\` | \`exposeServerError: true\` adds \`serverError\` with the name, message and stack to 500s; it's \`false\` by default. \`onServerError(error, req)\` is called for unexpected errors (type \`ServerErrorHandler\`). \`mapError(error, req)\` turns other libraries' errors into an \`ApiError\` (type \`ErrorMapper\`), and \`serverErrorMessage\` sets the 500 message. See server-error |
+| \`notFoundHandler\` | Express middleware that sends 404 \`{ message: 'Route not found.', error, errorCode: 'not_found' }\`: \`app.use(notFoundHandler)\` after your routes |
+| \`apiErrorHandler\` | Express error middleware that sends errors the way the handler does: \`app.use(apiErrorHandler)\` after your routes |
+| \`errorApiResponse(res, error)\` | Sends the response for any error, the way the handler does. Use it in plain Express code |
 
-**\`ApiResponse\` methods** (each returns the instance, except \`response\`)
+**Types:** \`RequestSchemas\` (\`{ body?, query?, params? }\`), \`ValidatedRequest<Schemas, Req>\` (the typed request), \`StandardSchemaV1\` (what a schema must implement), \`AsyncHandler\`, \`ExecuteFun\`, \`ResponseOptions\`, \`ServerErrorHandler\`, \`ErrorMapper\`, \`ApiSuccessBody\`, \`ApiErrorBody\`, \`ApiResponseBody\` (for typing clients and tests), \`AdditionalFields\`.
+
+**Removed in 1.0:** \`resourceRoute\`, \`invalidApiResponse\`, \`invalidValueApiResponse\`, \`throwInvalidValueApiResponse\`, \`unauthenticateApiResponse\`, \`serverErrorApiResponse\`, \`setCallback\`, \`errorFormatter\`, \`ApiResponseErrorsValue\`, \`.response(res)\` (now \`.send(res)\`), \`.setError()\` and \`.setServerError()\`.
+
+**\`ApiResponse\` methods** (each returns the instance, except \`send\`)
 
 | Method | Sets |
 | --- | --- |
 | \`setData(data)\` | \`data\` |
 | \`setMessage(message)\` | \`message\` |
-| \`setStatusCode(code)\` | The HTTP status, 200 by default |
-| \`setErrors(errors)\` | \`errors\`, and \`error\` to the first message when sent |
-| \`setError(error)\` | \`error\`. Replaced by the first field message if \`errors\` is also set |
-| \`setErrorCode(code)\` | \`errorCode\` |
-| \`setServerError(error)\` | \`serverError\` with \`name\`, \`message\` and \`stack\`. Don't use it with sensitive errors |
-| \`setAdditional(fields)\` | Extra top-level fields. \`data\`, \`message\` and the other standard fields win if a name clashes |
-| \`response(res)\` | Sends it. Does nothing if a response was already sent |`,
+| \`setStatusCode(code)\` | The HTTP status, 200-599. 200 by default, or 400 with field errors. Throws a \`RangeError\` for any other value |
+| \`setErrors(errors)\` | \`errors\`, one message or a list per field. Without a message, the first field error is the message |
+| \`setErrorCode(code)\` | \`errorCode\`, sent only from status 400. Without one, a 400 with field errors gets \`validation_failed\`, and other error responses a code from the status text |
+| \`setAdditional(fields)\` | Extra top-level fields; each call adds to the last. Throws a \`TypeError\` for \`data\`, \`message\`, \`error\`, \`errors\` or \`errorCode\` |
+| \`send(res)\` | Sends it. Does nothing if a response was already sent. You don't need it when returning from \`asyncValidatorHandler\` |`,
         code: `import { ApiResponse } from '@qnx/response'
 
 return ApiResponse.getInstance()
@@ -301,13 +327,13 @@ return ApiResponse.getInstance()
     .setData({ jobId: 'abc' })
     .setMessage('Queued.')
     .setAdditional({ meta: { position: 3 } })
-// → 202 { meta: { position: 3 }, data: { jobId: 'abc' }, message: 'Queued.' }`
+// → 202 { data: { jobId: 'abc' }, message: 'Queued.', meta: { position: 3 } }`
     }
 }
 
 function render(pattern: Pattern) {
-    const { description, code, language = 'typescript' } = examples[pattern]
-    return `## ${pattern}\n\n${description}\n\n\`\`\`${language}\n${code}\n\`\`\``
+    const { description, code, language = 'typescript', notes } = examples[pattern]
+    return `## ${pattern}\n\n${description}\n\n\`\`\`${language}\n${code}\n\`\`\`${notes ? `\n\n${notes}` : ''}`
 }
 
 export const responseDocs = Object.fromEntries(

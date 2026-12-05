@@ -1,10 +1,14 @@
 import express from 'express'
 import type { NextFunction, Request, Response } from 'express'
 import request from 'supertest'
-import { describe, expect, it, vi } from 'vitest'
-import { z } from 'zod'
-import { asyncValidatorHandler } from '../handler'
-import { errorApiResponse, setCallback } from '../response'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError, UnauthenticatedUserError } from '@qnx/errors'
+import {
+    asyncValidatorHandler,
+    initializeApiResponse,
+    notFoundHandler,
+    setResponseOptions
+} from '@qnx/response'
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -13,6 +17,8 @@ function jsonApp() {
     app.use(express.json())
     return app
 }
+
+afterEach(() => setResponseOptions({ onServerError: null }))
 
 describe('asyncValidatorHandler chain control', () => {
     it('does not advance the chain twice when the function calls next() itself', async () => {
@@ -65,6 +71,7 @@ describe('asyncValidatorHandler chain control', () => {
             '/',
             asyncValidatorHandler(async (_req, _res, next) => next(new Error('forwarded')))
         )
+        // eslint-disable-next-line @typescript-eslint/no-unused-vars -- Express needs all four parameters
         app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
             res.status(418).json({ message: err.message })
         })
@@ -75,15 +82,106 @@ describe('asyncValidatorHandler chain control', () => {
         expect(response.body).toEqual({ message: 'forwarded' })
     })
 
-    it('still continues the chain when the function returns nothing', async () => {
+    it('sends 204 when a route function returns nothing, and does not continue the chain', async () => {
+        const later = vi.fn((_req: Request, res: Response) => void res.json({ reached: true }))
+        const app = jsonApp()
+        app.delete(
+            '/',
+            asyncValidatorHandler(async () => {
+                await Promise.resolve()
+            }),
+            later
+        )
+        app.use(notFoundHandler)
+
+        const response = await request(app).delete('/')
+
+        expect(response.status).toBe(204)
+        expect(response.text).toBe('')
+        expect(later).not.toHaveBeenCalled()
+    })
+
+    describe('in middleware mounted with use()', () => {
+        it('continues the chain when the function returns nothing', async () => {
+            const app = jsonApp()
+            app.use(
+                asyncValidatorHandler(async (_req, res) => {
+                    res.locals.user = 'ada'
+                })
+            )
+            app.get('/', (_req, res) => void res.json({ user: res.locals.user }))
+
+            const response = await request(app).get('/')
+
+            expect(response.status).toBe(200)
+            expect(response.body).toEqual({ user: 'ada' })
+        })
+
+        it('sends what it throws, and does not continue', async () => {
+            const later = vi.fn((_req: Request, res: Response) => void res.json({}))
+            const app = jsonApp()
+            app.use(
+                asyncValidatorHandler(async () => {
+                    throw new UnauthenticatedUserError()
+                })
+            )
+            app.get('/', later)
+
+            const response = await request(app).get('/')
+
+            expect(response.status).toBe(401)
+            expect(later).not.toHaveBeenCalled()
+        })
+
+        it('sends what it returns, and does not continue', async () => {
+            const later = vi.fn((_req: Request, res: Response) => void res.json({}))
+            const app = jsonApp()
+            app.use(
+                '/maintenance',
+                asyncValidatorHandler(async () => ({ down: true }))
+            )
+            app.get('/maintenance', later)
+
+            expect((await request(app).get('/maintenance')).body).toEqual({ data: { down: true } })
+            expect(later).not.toHaveBeenCalled()
+        })
+
+        it('does not continue after it responded without a return', async () => {
+            const later = vi.fn((_req: Request, res: Response) => void res.json({ later: true }))
+            const app = jsonApp()
+            app.use(
+                asyncValidatorHandler(async (_req, res) => {
+                    res.json({ early: true })
+                })
+            )
+            app.get('/', later)
+
+            expect((await request(app).get('/')).body).toEqual({ early: true })
+            expect(later).not.toHaveBeenCalled()
+        })
+    })
+
+    it('continues the chain when the function calls next(), as middleware does', async () => {
         const app = jsonApp()
         app.get(
             '/',
-            asyncValidatorHandler(async () => undefined),
+            asyncValidatorHandler(async (_req, _res, next) => {
+                next()
+            }),
             (_req, res) => void res.json({ reached: true })
         )
 
         expect((await request(app).get('/')).body).toEqual({ reached: true })
+    })
+
+    it('accepts a function that is not async', async () => {
+        const app = jsonApp()
+        app.get(
+            '/',
+            asyncValidatorHandler(() => ({ ok: true }))
+        )
+
+        expect((await request(app).get('/')).body).toEqual({ data: { ok: true } })
     })
 
     it('does not run later middleware once the function has responded', async () => {
@@ -108,9 +206,61 @@ describe('asyncValidatorHandler chain control', () => {
         expect(notFound).not.toHaveBeenCalled()
         expect(onError).not.toHaveBeenCalled()
     })
+    it('leaves a returned res alone: return res.status(201).json(...)', async () => {
+        const app = jsonApp()
+        app.get(
+            '/',
+            asyncValidatorHandler(async (_req, res) => res.status(201).json({ raw: true }))
+        )
+
+        const response = await request(app).get('/')
+
+        expect(response.status).toBe(201)
+        expect(response.body).toEqual({ raw: true })
+    })
+})
+
+describe('responses in a real Express app', () => {
+    it('keeps headers set on res, and sends JSON with the status that was set', async () => {
+        const app = jsonApp()
+        app.post(
+            '/users',
+            asyncValidatorHandler(async (_req, res) => {
+                res.setHeader('Location', '/users/1')
+                return initializeApiResponse().setStatusCode(201).setData({ id: 1 })
+            })
+        )
+
+        const response = await request(app).post('/users')
+
+        expect(response.status).toBe(201)
+        expect(response.headers.location).toBe('/users/1')
+        expect(response.headers['content-type']).toMatch(/^application\/json/)
+        expect(response.body).toEqual({ data: { id: 1 } })
+    })
+
+    it('sends a hand-built error response with the same shape as a thrown error', async () => {
+        const app = jsonApp()
+        app.get(
+            '/',
+            asyncValidatorHandler(() =>
+                initializeApiResponse().setMessage('Slow down.').setStatusCode(429)
+            )
+        )
+
+        expect((await request(app).get('/')).body).toEqual({
+            message: 'Slow down.',
+            error: 'Slow down.',
+            errorCode: 'too_many_requests'
+        })
+    })
 })
 
 describe('asyncValidatorHandler with unusual thrown values', () => {
+    // These tests read serverError, which is only sent when exposed.
+    beforeEach(() => setResponseOptions({ exposeServerError: true }))
+    afterEach(() => setResponseOptions({ exposeServerError: false }))
+
     it.each([
         ['null', () => Promise.reject(null)],
         ['undefined', () => Promise.reject()],
@@ -121,6 +271,7 @@ describe('asyncValidatorHandler with unusual thrown values', () => {
         app.get('/', asyncValidatorHandler(func))
         // Express 4 ignores the promise a handler returns, so a rejection here would be
         // unhandled there. This middleware proves the handler never rejects into Express.
+        // eslint-disable-next-line @typescript-eslint/no-unused-vars -- Express needs all four parameters
         const escaped = vi.fn((_err: Error, _req: Request, res: Response, _next: NextFunction) => {
             res.status(599).end()
         })
@@ -135,7 +286,10 @@ describe('asyncValidatorHandler with unusual thrown values', () => {
 
     it('reports the value of a thrown primitive', async () => {
         const app = jsonApp()
-        app.get('/', asyncValidatorHandler(() => Promise.reject('boom')))
+        app.get(
+            '/',
+            asyncValidatorHandler(() => Promise.reject('boom'))
+        )
 
         expect((await request(app).get('/')).body.serverError).toEqual({ message: 'boom' })
     })
@@ -144,26 +298,54 @@ describe('asyncValidatorHandler with unusual thrown values', () => {
         ['null', null, 'null'],
         ['undefined', undefined, 'undefined'],
         ['a string', 'boom', 'boom']
-    ])('gives the logger an Error when the function rejects with %s', async (_label, value, text) => {
+    ])(
+        'gives the logger an Error when the function rejects with %s',
+        async (_label, value, text) => {
+            const serverError = vi.fn()
+            setResponseOptions({ onServerError: serverError })
+            const app = jsonApp()
+            app.get(
+                '/',
+                asyncValidatorHandler(() => Promise.reject(value))
+            )
+
+            await request(app).get('/')
+            await sleep(0)
+
+            const logged = serverError.mock.calls[0][0]
+            expect(logged).toBeInstanceOf(Error)
+            expect(logged.message).toBe(text)
+        }
+    )
+
+    it('gives the logger an Error, with the original as cause, for a thrown plain object', async () => {
         const serverError = vi.fn()
-        setCallback({ logger: { serverError } })
+        setResponseOptions({ onServerError: serverError })
+        const thrown = { message: 'pool exhausted', code: 'ECONN' }
         const app = jsonApp()
-        app.get('/', asyncValidatorHandler(() => Promise.reject(value)))
+        app.get(
+            '/',
+            asyncValidatorHandler(() => Promise.reject(thrown))
+        )
 
         await request(app).get('/')
         await sleep(0)
 
         const logged = serverError.mock.calls[0][0]
         expect(logged).toBeInstanceOf(Error)
-        expect(logged.message).toBe(text)
+        expect(logged.message).toBe('pool exhausted')
+        expect(logged.cause).toBe(thrown)
     })
 
     it('gives the logger the original Error object', async () => {
         const serverError = vi.fn()
-        setCallback({ logger: { serverError } })
+        setResponseOptions({ onServerError: serverError })
         const error = new TypeError('bad')
         const app = jsonApp()
-        app.get('/', asyncValidatorHandler(() => Promise.reject(error)))
+        app.get(
+            '/',
+            asyncValidatorHandler(() => Promise.reject(error))
+        )
 
         await request(app).get('/')
         await sleep(0)
@@ -173,7 +355,10 @@ describe('asyncValidatorHandler with unusual thrown values', () => {
 
     it('keeps name, message and stack of a real Error', async () => {
         const app = jsonApp()
-        app.get('/', asyncValidatorHandler(() => Promise.reject(new TypeError('bad'))))
+        app.get(
+            '/',
+            asyncValidatorHandler(() => Promise.reject(new TypeError('bad')))
+        )
 
         const { serverError } = (await request(app).get('/')).body
 
@@ -182,73 +367,266 @@ describe('asyncValidatorHandler with unusual thrown values', () => {
     })
 })
 
-describe('zod errors keyed by request data', () => {
-    const app = jsonApp()
-    app.post(
-        '/record',
-        asyncValidatorHandler(async (req) => z.record(z.string(), z.number()).parse(req.body))
-    )
-
-    // JSON.stringify would drop none of these, and each one exists on Object.prototype.
-    it.each(['constructor', 'toString', 'hasOwnProperty', 'valueOf'])(
-        'answers 400 for the body key "%s"',
-        async (key) => {
-            const response = await request(app)
-                .post('/record')
-                .set('Content-Type', 'application/json')
-                .send(`{"${key}":"not a number"}`)
-
-            expect(response.status).toBe(400)
-            expect(Object.keys(response.body.errors)).toEqual([key])
-            expect(response.body.error).toBe(response.body.errors[key][0])
-        }
-    )
-
-    it('does not pollute the prototype through a "__proto__" path', () => {
-        const send = vi.fn()
-        const res = { headersSent: false, status: () => ({ send }) } as unknown as Response
-        const error = Object.assign(new Error('invalid'), {
-            name: 'ZodError',
-            issues: [{ path: ['__proto__'], message: 'bad' }]
+describe('asyncValidatorHandler when the error response cannot be sent', () => {
+    it('passes the failure to next() instead of rejecting (Express 4 would crash)', async () => {
+        const next = vi.fn()
+        const res = {
+            headersSent: false,
+            status: () => {
+                throw new RangeError('Invalid status code: 1001')
+            }
+        } as unknown as Response
+        const handler = asyncValidatorHandler(async () => {
+            throw new ApiError('Conflict', { status: 409 })
         })
 
-        errorApiResponse(res, error)
+        await expect(handler({} as Request, res, next)).resolves.toBeUndefined()
 
-        const body = send.mock.calls[0][0]
-        expect(Object.keys(body.errors)).toEqual(['__proto__'])
-        expect(({} as Record<string, unknown>)['message']).toBeUndefined()
+        expect(next).toHaveBeenCalledTimes(1)
+        expect(next.mock.calls[0][0]).toBeInstanceOf(RangeError)
     })
 
-    it('groups several issues on one path, in order', () => {
-        const send = vi.fn()
-        const res = { headersSent: false, status: () => ({ send }) } as unknown as Response
-        const error = Object.assign(new Error('invalid'), {
-            name: 'ZodError',
-            issues: [
-                { path: ['posts', 0, 'title'], message: 'first' },
-                { path: ['posts', 0, 'title'], message: 'second' },
-                { path: [], message: 'root' }
-            ]
+    it('reaches the app error handler in Express 5, as before', async () => {
+        const app = express()
+        // A response that can't be sent, like one broken by another middleware.
+        app.use((_req, res, next) => {
+            res.status = () => {
+                throw new RangeError('Invalid status code')
+            }
+            next()
+        })
+        app.get(
+            '/',
+            asyncValidatorHandler(async () => {
+                throw new ApiError('Conflict', { status: 409 })
+            })
+        )
+        // Express treats middleware as an error handler only when it declares four parameters.
+        // eslint-disable-next-line @typescript-eslint/no-unused-vars
+        app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
+            res.statusCode = 500
+            res.json({ handled: err.name })
         })
 
-        errorApiResponse(res, error)
+        const response = await request(app).get('/')
 
-        expect(send.mock.calls[0][0].errors).toEqual({
-            'posts.0.title': ['first', 'second'],
-            '': ['root']
-        })
+        expect(response.status).toBe(500)
+        expect(response.body).toEqual({ handled: 'RangeError' })
     })
 
-    it('accepts a symbol path segment', () => {
-        const send = vi.fn()
-        const res = { headersSent: false, status: () => ({ send }) } as unknown as Response
-        const error = Object.assign(new Error('invalid'), {
-            name: 'ZodError',
-            issues: [{ path: [Symbol('key')], message: 'bad' }]
+    it('does not call next() again if the function already did', async () => {
+        const next = vi.fn()
+        const res = {
+            headersSent: false,
+            status: () => {
+                throw new RangeError('Invalid status code')
+            }
+        } as unknown as Response
+        const handler = asyncValidatorHandler(async (_req, _res, innerNext) => {
+            innerNext()
+            throw new ApiError('Conflict', { status: 409 })
         })
 
-        errorApiResponse(res, error)
+        await handler({} as Request, res, next)
 
-        expect(send.mock.calls[0][0].errors).toEqual({ 'Symbol(key)': ['bad'] })
+        expect(next).toHaveBeenCalledTimes(1)
+        expect(next.mock.calls[0][0]).toBeUndefined()
+    })
+})
+
+describe('asyncValidatorHandler response lifecycle', () => {
+    const tick = () => sleep(0)
+
+    it('removes the content headers of the intended response from an error response', async () => {
+        const app = express()
+        app.get(
+            '/report.csv',
+            asyncValidatorHandler(async (_req, res) => {
+                res.type('csv')
+                res.set({
+                    'Content-Disposition': 'attachment; filename=report.csv',
+                    'Cache-Control': 'public, max-age=3600',
+                    ETag: '"v1"',
+                    'Access-Control-Allow-Origin': '*',
+                    'Retry-After': '60'
+                })
+                throw new ApiError('Too many exports.', { status: 429 })
+            })
+        )
+
+        const response = await request(app).get('/report.csv')
+
+        expect(response.status).toBe(429)
+        expect(response.headers['content-type']).toBe('application/json; charset=utf-8')
+        expect(response.headers['content-disposition']).toBeUndefined()
+        expect(response.headers.etag).not.toBe('"v1"')
+        // An error must not be cached as long as the content would have been.
+        expect(response.headers['cache-control']).toBe('no-store')
+        // Headers that aren't about the content, such as CORS, are kept.
+        expect(response.headers['access-control-allow-origin']).toBe('*')
+        expect(response.headers['retry-after']).toBe('60')
+    })
+
+    it('reports an error thrown after the response was sent, whatever its status', async () => {
+        const onServerError = vi.fn()
+        setResponseOptions({ onServerError })
+        const app = express()
+        app.get(
+            '/',
+            asyncValidatorHandler(async (_req, res) => {
+                res.json({ saved: true })
+                throw new ApiError('Too late.', { status: 409 })
+            })
+        )
+
+        const response = await request(app).get('/')
+        await tick()
+
+        expect(response.body).toEqual({ saved: true })
+        expect(onServerError.mock.calls[0][0].message).toBe('Too late.')
+    })
+
+    it('closes a response that has started when the function then throws', async () => {
+        const onServerError = vi.fn()
+        setResponseOptions({ onServerError })
+        const app = express()
+        app.get(
+            '/',
+            asyncValidatorHandler(async (_req, res) => {
+                res.write('[1,')
+                throw new Error('stream failed')
+            })
+        )
+
+        // Without closing it, the request would hang until the client times out.
+        const outcome = await request(app)
+            .get('/')
+            .timeout(2000)
+            .then(
+                () => 'completed',
+                (error: { code?: string }) => error.code
+            )
+        await tick()
+
+        expect(outcome).toBe('ECONNRESET')
+        expect(onServerError.mock.calls[0][0].message).toBe('stream failed')
+    })
+
+    it('after next(), reports a thrown error instead of racing the next handler', async () => {
+        const onServerError = vi.fn()
+        setResponseOptions({ onServerError })
+        const app = express()
+        app.get(
+            '/',
+            asyncValidatorHandler(async (_req, _res, next) => {
+                next()
+                await sleep(5)
+                throw new Error('audit failed')
+            }),
+            async (_req, res) => {
+                await sleep(20)
+                res.json({ from: 'next handler' })
+            }
+        )
+
+        const response = await request(app).get('/')
+
+        expect(response.body).toEqual({ from: 'next handler' })
+        expect(onServerError.mock.calls[0][0].message).toBe('audit failed')
+    })
+
+    it('after next(), does not send what the function returns', async () => {
+        const app = express()
+        app.get(
+            '/',
+            asyncValidatorHandler(async (_req, _res, next) => {
+                next()
+                return { from: 'wrapped' }
+            }),
+            async (_req, res) => {
+                await sleep(5)
+                res.json({ from: 'next handler' })
+            }
+        )
+
+        expect((await request(app).get('/')).body).toEqual({ from: 'next handler' })
+    })
+
+    it('sends a JSON 500 for data that cannot be serialized', async () => {
+        const onServerError = vi.fn()
+        setResponseOptions({ onServerError })
+        const app = express()
+        app.get(
+            '/',
+            asyncValidatorHandler(async () => ({ total: 10n }))
+        )
+
+        const response = await request(app).get('/')
+        await tick()
+
+        expect(response.status).toBe(500)
+        expect(response.body.errorCode).toBe('server_error')
+        expect(onServerError.mock.calls[0][0]).toBeInstanceOf(TypeError)
+    })
+})
+
+describe('asyncValidatorHandler with hostile thrown values', () => {
+    it.each([
+        ['an object without a prototype', () => Object.create(null)],
+        [
+            'an object whose getters throw',
+            () =>
+                Object.defineProperties(
+                    {},
+                    {
+                        name: {
+                            get: () => {
+                                throw new Error('name')
+                            }
+                        },
+                        message: {
+                            get: () => {
+                                throw new Error('message')
+                            }
+                        }
+                    }
+                )
+        ]
+    ])('sends a JSON 500 for %s', async (_label, makeValue) => {
+        const onServerError = vi.fn()
+        setResponseOptions({ onServerError, exposeServerError: true })
+        const app = express()
+        app.get(
+            '/',
+            asyncValidatorHandler(async () => {
+                throw makeValue()
+            })
+        )
+
+        const response = await request(app).get('/')
+        await sleep(0)
+        setResponseOptions({ exposeServerError: false })
+
+        expect(response.status).toBe(500)
+        expect(response.body.errorCode).toBe('server_error')
+        expect(onServerError.mock.calls[0][0]).toBeInstanceOf(Error)
+    })
+})
+
+describe('asyncValidatorHandler registration', () => {
+    it('rejects a schema that is not a Standard Schema when the route is registered', () => {
+        expect(() => asyncValidatorHandler({ body: {} as never }, async () => 1)).toThrow(
+            /body schema isn't a Standard Schema/
+        )
+    })
+
+    it('rejects a key other than body, query and params, which would skip validation', () => {
+        expect(() =>
+            asyncValidatorHandler({ headers: { '~standard': {} } } as never, async () => 1)
+        ).toThrow(/only body, query and params, not "headers"/)
+    })
+
+    it('accepts an undefined schema for a part', () => {
+        expect(() => asyncValidatorHandler({ body: undefined }, async () => 1)).not.toThrow()
     })
 })

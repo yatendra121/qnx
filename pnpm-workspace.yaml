@@ -6,6 +6,7 @@ overrides:
   '@qnx/response': 'workspace:*'
   '@qnx/crypto': 'workspace:*'
   '@qnx/winston': 'workspace:*'
+  '@qnx/pino': 'workspace:*'
   '@qnx/log': 'workspace:*'
   '@qnx/message': 'workspace:*'
   '@qnx/interfaces': 'workspace:*'

@@ -1,6 +1,8 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { ApiError, InvalidValueError, ServerError, ValidationError } from '@qnx/errors'
-import { errorApiResponse, initializeApiResponse, unauthenticateApiResponse } from '@qnx/response'
+import { ApiError, InvalidValueError, ServerError,
+    UnauthenticatedUserError,
+    ValidationError } from '@qnx/errors'
+import { errorApiResponse, initializeApiResponse } from '@qnx/response'
 import { z } from 'zod'
 import { captureResponse, INVALID_STATUS_MESSAGE, isValidStatusCode, type CapturedResponse } from './real-response'
 import { jsonResult, readOnlyTool, toolError } from './shared'
@@ -13,8 +15,8 @@ type ProducedBy = {
     imports: string[]
 }
 
-const producedByMap: Record<typeof responseTypes[number], ProducedBy> = {
-    'success': {
+const producedByMap: Record<(typeof responseTypes)[number], ProducedBy> = {
+    success: {
         functions: ['initializeApiResponse', 'ApiResponse.getInstance'],
         example: `return initializeApiResponse().setData(data).setMessage('Saved successfully.')
 // A different status, such as 201 for a create
@@ -24,69 +26,76 @@ return { id: 1, name: 'Item' }`,
         imports: ['initializeApiResponse', 'ApiResponse']
     },
     'validation-error': {
-        functions: ['throw ValidationError (recommended)', 'invalidApiResponse (escape hatch outside asyncValidatorHandler)'],
+        functions: ['throw ValidationError (recommended)', 'errorApiResponse (outside asyncValidatorHandler)'],
         example: `// ✅ Recommended — throw from anywhere inside asyncValidatorHandler
-import { ApiResponseErrorsValue, ValidationError } from '@qnx/errors'
-const errors = ApiResponseErrorsValue.getInstance()
-    .addError('email', 'Email is required.')
-    .addError('name', 'Name is required.')
-    .getErrors()
-throw new ValidationError('Validation failed', { errRes: { errors } })
+import { ValidationError } from '@qnx/errors'
+const errors = { email: 'Email is required.', name: 'Name is required.' }
+throw new ValidationError('Validation failed', { errors })
 
-// Escape hatch — only for code outside asyncValidatorHandler (requires res)
-return invalidApiResponse(res, errors)`,
-        imports: ['ApiResponseErrorsValue from @qnx/errors', 'ValidationError from @qnx/errors']
+// Outside asyncValidatorHandler, in plain Express middleware (requires res)
+return errorApiResponse(res, new ValidationError('Validation failed', { errors }))`,
+        imports: ['ValidationError from @qnx/errors', 'errorApiResponse from @qnx/response']
     },
     'invalid-value': {
-        functions: ['throw InvalidValueError (recommended)', 'throwInvalidValueApiResponse (deprecated)', 'invalidValueApiResponse (deprecated)'],
+        functions: ['throw InvalidValueError'],
         example: `// ✅ Recommended — throw from anywhere inside asyncValidatorHandler
 import { InvalidValueError } from '@qnx/errors'
-throw new InvalidValueError('Email is required.', { key: 'email' })
-
-// ⚠️ Deprecated — throwInvalidValueApiResponse and invalidValueApiResponse
-// produce the same response; use InvalidValueError instead.`,
+throw new InvalidValueError('Email is required.', { key: 'email' })`,
         imports: ['InvalidValueError from @qnx/errors']
     },
     'custom-error': {
         functions: ['throw ApiError'],
         example: `// Throw from anywhere inside asyncValidatorHandler — responds with the given status code
 import { ApiError } from '@qnx/errors'
-throw new ApiError('Conflict detected.', 409)
+throw new ApiError('Conflict detected.', { status: 409 })
 
-// With field errors → { errors: { email: [...] }, error: 'Email already exists.', message: 'Conflict detected.' }
-throw new ApiError('Conflict detected.', 409, {
-    errRes: { errors: { email: ['Email already exists.'] } }
-})`,
+// With field errors → { message: 'Conflict detected.', error: 'Conflict detected.', errorCode: 'conflict', errors: { email: [...] } }
+throw new ApiError('Conflict detected.', {
+    status: 409,
+    errors: { email: ['Email already exists.'] }
+})
+
+// With a machine-readable code → { message, error, errorCode: 'rate_limited' }
+throw new ApiError('Too many requests.', { status: 429, code: 'rate_limited' })
+
+// Built-in classes for common statuses: NotFoundError, ForbiddenError, ConflictError, TooManyRequestsError
+import { NotFoundError } from '@qnx/errors'
+throw new NotFoundError('User not found.')
+
+// Your own class: its name is the class name, no this.name needed
+class PaymentRequiredError extends ApiError {
+    constructor(message = 'Upgrade your plan.') { super(message, { status: 402, code: 'payment_required' }) }
+}`,
         imports: ['ApiError from @qnx/errors']
     },
-    'unauthenticated': {
-        functions: ['throw UnauthenticatedUserError (recommended)', 'unauthenticateApiResponse'],
+    unauthenticated: {
+        functions: ['throw UnauthenticatedUserError (recommended)', 'errorApiResponse (outside asyncValidatorHandler)'],
         example: `// ✅ Recommended — throw from anywhere inside asyncValidatorHandler.
-// The body is always { errorCode: 'unauthenticated', message: 'Unauthenticated' }: your message isn't sent.
+// The body is { message: 'Session expired', error: 'Session expired', errorCode: 'unauthenticated' }.
 import { UnauthenticatedUserError } from '@qnx/errors'
 throw new UnauthenticatedUserError('Session expired')
 
-// Alternative — direct response (requires res, only at route handler level)
-return unauthenticateApiResponse(res)`,
-        imports: ['UnauthenticatedUserError from @qnx/errors']
+// Outside asyncValidatorHandler, in plain Express middleware (requires res).
+return errorApiResponse(res, new UnauthenticatedUserError())`,
+        imports: ['UnauthenticatedUserError from @qnx/errors',
+            'errorApiResponse from @qnx/response'
+        ]
     },
     'server-error': {
-        functions: ['throw ServerError (safe to show)', 'throw Error (unexpected errors, reaches the client)', 'serverErrorApiResponse'],
-        example: `// ✅ Safe — responds 500 { message } with no stack trace, but setCallback isn't called, so log it yourself
-import { ServerError } from '@qnx/errors'
-logger.error('Payment failed', err)
-throw new ServerError('Payment could not be processed.')
+        functions: ['throw Error (unexpected errors)', 'throw ServerError (a message you choose)', 'errorApiResponse (outside asyncValidatorHandler)'],
+        example: `// Any unexpected error thrown inside asyncValidatorHandler responds
+// 500 { message: 'Something went wrong. Please try again.', error: '...', errorCode: 'server_error' }
+// and is passed to onServerError. Log it, and convert database errors in one place:
+setResponseOptions({ mapError: mapDatabaseError, onServerError: (error, req) => logger.error(error) })
+// While developing, add serverError: { name, message, stack } to the body:
+setResponseOptions({ exposeServerError: process.env.NODE_ENV === 'development' })
 
-// ⚠️ Any other error thrown inside asyncValidatorHandler responds 500 { serverError: { name, message, stack } }`,
+// A 500 with your own message. It is passed to onServerError too, like every 5xx;
+// pass the original error as cause so the log has it
+import { ServerError } from '@qnx/errors'
+throw new ServerError('Payment could not be processed.', { cause: err })`,
         imports: ['ServerError from @qnx/errors']
     }
-}
-
-const STACK_PLACEHOLDER = '<full stack trace, including your server\'s file paths>'
-
-function hideRealStack({ statusCode, body }: CapturedResponse): CapturedResponse {
-    const { serverError } = body as { serverError: Record<string, unknown> }
-    return { statusCode, body: { serverError: { ...serverError, stack: STACK_PLACEHOLDER } } }
 }
 
 export function registerBuildApiResponseTool(server: McpServer) {
@@ -101,7 +110,7 @@ export function registerBuildApiResponseTool(server: McpServer) {
                 '  validation-error → errors (required)',
                 '  invalid-value    → field (required), error (required)',
                 '  custom-error     → error (required), statusCode (required), errors (optional)',
-                '  unauthenticated  → no extra fields',
+                '  unauthenticated  → error (optional, the message sent)',
                 '  server-error     → error (optional)'
             ].join('\n'),
             inputSchema: {
@@ -121,7 +130,7 @@ export function registerBuildApiResponseTool(server: McpServer) {
                     'invalid-value only (required) — the name of the invalid field'
                 ),
                 error: z.string().optional().describe(
-                    'invalid-value | custom-error | server-error only — the error message'
+                    'invalid-value | custom-error | unauthenticated | server-error only — the error message'
                 ),
                 statusCode: z.number().optional().describe(
                     'custom-error (required) | success (optional) — the HTTP status code, e.g. 409 or 201'
@@ -132,7 +141,7 @@ export function registerBuildApiResponseTool(server: McpServer) {
             const notes: string[] = []
             let response: CapturedResponse
 
-            if (customStatusCode !== undefined && !isValidStatusCode(customStatusCode)) {
+            if (customStatusCode !== undefined && !isValidStatusCode(customStatusCode, type === 'success' ? 'success' : 'error')) {
                 return toolError(`Error: statusCode ${customStatusCode} is not valid. ${INVALID_STATUS_MESSAGE}`)
             }
 
@@ -141,18 +150,17 @@ export function registerBuildApiResponseTool(server: McpServer) {
                 if (data !== undefined) apiResponse.setData(data)
                 if (message !== undefined) apiResponse.setMessage(message)
                 if (customStatusCode !== undefined) apiResponse.setStatusCode(customStatusCode)
-                response = captureResponse((res) => apiResponse.response(res))
+                response = captureResponse((res) => apiResponse.send(res))
                 if (data === undefined && message === undefined) {
-                    notes.push('Returning nothing from the handler is different: it calls next(), usually ending in an HTML 404. Return a message or data.')
+                    notes.push('Returning nothing from a route sends 204 No Content, with no body, instead of this 200 {}.')
                 }
             } else if (type === 'validation-error') {
                 if (!errors) {
                     return toolError('Error: validation-error requires "errors", for example { "email": ["Email is required."] }.')
                 }
-                const validationError = new ValidationError('Validation failed', { errRes: { errors } })
+                const validationError = new ValidationError('Validation failed', { errors })
                 response = captureResponse((res) => errorApiResponse(res, validationError))
-                notes.push('The ValidationError message never reaches the client. "error" is the first field\'s first message.')
-                if (Object.keys(errors).length === 0) notes.push('With no field errors the body has no "error" key, so clients have nothing to show.')
+                notes.push('"message" and "error" are the first field\'s first message. The ValidationError message is only sent when there are no field errors.')
             } else if (type === 'invalid-value') {
                 if (!field || !error) {
                     return toolError('Error: invalid-value requires "field" and "error".')
@@ -163,23 +171,27 @@ export function registerBuildApiResponseTool(server: McpServer) {
                 if (!error || customStatusCode === undefined) {
                     return toolError('Error: custom-error requires "error" and "statusCode".')
                 }
-                const apiError = new ApiError(error, customStatusCode, errors ? { errRes: { errors } } : undefined)
+                const apiError = new ApiError(error, { status: customStatusCode, errors })
                 response = captureResponse((res) => errorApiResponse(res, apiError))
-                if (customStatusCode < 400) notes.push(`Status ${customStatusCode} isn't an error status, so clients checking response.ok treat this as success.`)
-                notes.push('The body has "message" and no "error" unless field errors are given, so clients need response.ok or the status to detect it. ApiResponse.getError() returns undefined here.')
+                notes.push(
+                    'Without a code, "errorCode" comes from the status text. Pass { code: \'...\' } in the options to choose it.')
             } else if (type === 'unauthenticated') {
-                response = captureResponse((res) => unauthenticateApiResponse(res))
-                notes.push('The body is the same whatever message you give UnauthenticatedUserError.')
+                const unauthenticated = new UnauthenticatedUserError(error ?? 'Unauthenticated')
+                response = captureResponse((res) => errorApiResponse(res, unauthenticated))
+                notes.push('The message you give UnauthenticatedUserError is sent. Use the same message for every login failure if clients must not tell them apart.')
             } else {
                 const errorMessage = error ?? 'Internal server error'
-                response = hideRealStack(captureResponse((res) => errorApiResponse(res, new Error(errorMessage))))
-                const safe = captureResponse((res) => errorApiResponse(res, new ServerError(errorMessage)))
+                response = captureResponse((res) => errorApiResponse(res, new Error(errorMessage)))
+                const withMessage = captureResponse((res) => errorApiResponse(res, new ServerError(errorMessage)))
                 return jsonResult({
                     ...response,
-                    warning: 'This body reaches the client in every environment and can\'t be turned off: the error message and the full stack trace, including file paths. Don\'t let errors with sensitive details, such as database connection strings, reach this path.',
-                    saferAlternative: {
-                        description: 'throw new ServerError(message) sends only the message you choose. setCallback isn\'t called for it, so log the original error first.',
-                        ...safe
+                    notes: [
+                        "An unexpected error's message never reaches the client: the body has the serverErrorMessage option. It is passed to onServerError, or console.error without one.",
+                        'setResponseOptions({ exposeServerError: true }) adds serverError: { name, message, stack } to this body. Use it only while developing: the stack includes file paths.'
+                    ],
+                    withYourMessage: {
+                        description: 'throw new ServerError(message, { cause: err }) sends the message you choose. It is passed to onServerError too, like every 5xx.',
+                        ...withMessage
                     },
                     producedBy: producedByMap[type],
                     docs: 'get-response-docs { "pattern": "server-error" }'

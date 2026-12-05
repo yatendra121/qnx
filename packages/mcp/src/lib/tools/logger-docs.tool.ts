@@ -2,7 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { readOnlyTool, textResult } from './shared'
 
-const topics = ['usage', 'levels', 'output', 'logging-errors', 'configuration', 'patterns', 'all'] as const
+const topics = ['usage', 'request-logging', 'levels', 'output', 'logging-errors', 'configuration', 'patterns', 'all'] as const
 
 export const loggerDocs: Record<Exclude<typeof topics[number], 'all'>, string> = {
     usage: `## Usage
@@ -12,189 +12,261 @@ export const loggerDocs: Record<Exclude<typeof topics[number], 'all'>, string> =
 npm install @qnx/winston winston winston-daily-rotate-file
 \`\`\`
 
-**Import**
+**Anywhere in your code**
 \`\`\`ts
 import { logger } from '@qnx/winston'
+
+logger.info('Order placed', { orderId: order.id })
+logger.warn('Retrying connection', { retries: 3 })
+logger.error('Payment failed', err, { orderId: order.id }) // the Error can go anywhere in the call
+logger.debug('Cart loaded', { items: cart.items.length })
 \`\`\`
 
-**Basic examples**
+**In an Express API with @qnx/response**, two lines log every request, and every unexpected error with its request:
 \`\`\`ts
-logger.info('Server started on port 3000')
-logger.warn('Deprecated endpoint called')
-logger.error('Something went wrong', err) // pass an Error as the second argument: see logging-errors
-logger.debug('User data', { user })
+import express from 'express'
+import { apiErrorHandler, notFoundHandler, setResponseOptions } from '@qnx/response'
+import { logServerError, requestLogger } from '@qnx/winston'
+
+setResponseOptions({ onServerError: logServerError })
+
+const app = express()
+app.use(requestLogger) // first, so every request is logged and has an id
+app.use(express.json())
+app.use('/users', usersRouter)
+app.use(notFoundHandler)
+app.use(apiErrorHandler)
 \`\`\`
 
-> The logger is a pre-configured singleton — import and use it directly with no additional setup required.
-> Importing it creates a \`logs\` directory under the current working directory. If that can't be created, such as on a read-only filesystem, the import itself throws.`,
+Handlers and services need no logging code for failed requests: a 4xx is written as a \`warn\` with its status, and a 500 as an \`error\` with its stack.
+
+> The logger is shared by every module, and by the ESM and CommonJS builds. Importing it creates no files and adds no process listeners.
+> It writes to the console: JSON lines when \`NODE_ENV\` is \`production\`, readable lines otherwise, and nothing when \`NODE_ENV\` is \`test\`. Log files are opt-in: see configuration.`,
+
+    'request-logging': `## Request Logging
+
+\`requestLogger\` is Express middleware. Register it before your routes and body parsers:
+
+\`\`\`ts
+app.use(requestLogger)
+\`\`\`
+
+For each request, it:
+
+- **Gives it an id**: the \`X-Request-Id\` header the client or load balancer sent, if it's printable ASCII of up to 128 characters, otherwise a new UUID. The response gets it as its \`X-Request-Id\` header.
+- **Adds \`requestId\`, \`method\` and \`path\` to every entry** logged while handling the request, including from services that never see \`req\` and from code after an \`await\`.
+- **Writes one entry when the response ends**, such as \`GET /users/7 200 3ms\`, with \`status\` and \`durationMs\`: \`info\` below 400, \`warn\` for a 4xx or when the client disconnects first (with \`aborted: true\`), \`error\` for a 5xx.
+
+The path is logged without its query string, which can hold tokens.
+
+**Unexpected errors.** Pass \`logServerError\` to @qnx/response. With \`requestLogger\`, the error is written in the request's entry, so a failed request is one \`error\` entry with its status, duration, request id and stack:
+
+\`\`\`ts
+setResponseOptions({ onServerError: logServerError })
+\`\`\`
+
+\`logServerError(error, req?)\` works with any framework: call it from your own error handler.
+
+**Add fields** once the request has them, for example after authentication. Every later entry of the request has them, including its final entry:
+
+\`\`\`ts
+import { asyncValidatorHandler } from '@qnx/response'
+import { addLogContext } from '@qnx/winston'
+
+// Mounted with app.use(), so returning nothing continues to the next handler.
+app.use(
+    asyncValidatorHandler(async (req) => {
+        req.auth = await verifyToken(req.get('authorization'))
+        addLogContext({ userId: req.auth.userId })
+    })
+)
+\`\`\`
+
+**Outside requests**, such as a queue job, \`withLogContext(fields, fn)\` gives the same context. \`getLogContext()\` returns the current fields, for example to pass the request id to another service:
+
+\`\`\`ts
+import { getLogContext, logger, withLogContext } from '@qnx/winston'
+
+worker.on('job', (job) =>
+    withLogContext({ jobId: job.id }, async () => {
+        logger.info('Sending email') // has jobId
+        await fetch(url, { headers: { 'X-Request-Id': String(getLogContext()?.requestId ?? '') } })
+    })
+)
+\`\`\`
+
+To leave health checks out of the log, register them before \`requestLogger\`.`,
 
     levels: `## Log Levels
 
-Winston uses the following levels in order of severity (lowest → highest):
+From most to least severe. The logger writes its level and every level above it.
 
 | Level | Method | When to use |
 | --- | --- | --- |
-| \`silly\` | \`logger.silly()\` | Extremely verbose noise |
-| \`debug\` | \`logger.debug()\` | Development diagnostics |
-| \`verbose\` | \`logger.verbose()\` | Detailed flow tracing |
-| \`http\` | \`logger.http()\` | HTTP request/response logging |
-| \`info\` | \`logger.info()\` | General operational events |
-| \`warn\` | \`logger.warn()\` | Recoverable issues or deprecations |
 | \`error\` | \`logger.error()\` | Failures that need attention |
+| \`warn\` | \`logger.warn()\` | Recoverable issues or deprecations |
+| \`info\` | \`logger.info()\` | General operational events |
+| \`http\` | \`logger.http()\` | HTTP request/response logging |
+| \`verbose\` | \`logger.verbose()\` | Detailed flow tracing |
+| \`debug\` | \`logger.debug()\` | Development diagnostics |
+| \`silly\` | \`logger.silly()\` | Extremely verbose noise |
 
 **Active level**
-\`debug\` and above are logged in every environment. \`NODE_ENV\` is not consulted, and \`silly\` entries are never written.
+- The \`LOG_LEVEL\` environment variable, such as \`LOG_LEVEL=warn\`, if it's set
+- Otherwise \`info\` when \`NODE_ENV\` is \`production\`, and \`debug\` when it isn't
+- \`configureLogger({ level: 'verbose' })\` overrides both
 
-**Passing metadata**
-\`\`\`ts
-logger.info('User created', { userId: 42, email: 'user@example.com' })
-logger.warn('Retrying connection', { retries: 3 })
-\`\`\``,
+\`silly\` is written only when you set the level to \`silly\`. Entries below the level cost almost nothing, since their metadata isn't read, so \`logger.debug\` calls can stay in production code.`,
 
     output: `## Log Output Structure
 
-Logs are written to a daily rotated file. There is no console transport.
+Every entry has \`level\`, \`message\` and \`timestamp\`, its metadata, the context fields (such as \`requestId\`), and an Error under \`error\`.
 
-### File (daily rotated)
-- Format: **JSON**, with keys in alphabetical order. A stack trace is included only when you log an Error as the second argument: see logging-errors
-- Location: \`logs/YYYY-MM-DD.log\`
-- Rotation: daily, zipped archive, max \`20mb\` per file, kept for \`14 days\`
-
-\`\`\`json
-{
-  "level": "info",
-  "message": "Server started on port 3000",
-  "timestamp": "2025-07-28T10:00:00.000Z"
-}
-\`\`\`
+### Console
+- \`NODE_ENV=production\`: one JSON line per entry, with keys in alphabetical order, for a log collector such as CloudWatch, Datadog, Loki or \`docker logs\`
+- Otherwise: readable lines, colored in a terminal, followed by the stack and its causes
+- \`NODE_ENV=test\`: nothing, unless \`configureLogger({ console: true })\`
 
 \`\`\`json
-{
-  "level": "error",
-  "message": "Payment failed card declined",
-  "stack": "Error: card declined\\n    at ...",
-  "timestamp": "2025-07-28T10:01:00.000Z"
-}
+{"durationMs":3,"level":"info","message":"GET /users/7 200 3ms","method":"GET","path":"/users/7","requestId":"0625aa47-4392-468b-acd0-447bcbb63535","status":200,"timestamp":"2026-12-03T18:14:45.464Z"}
 \`\`\`
 
-### File structure
+A request that fails with a database error is one entry, with the error and its cause:
+
+\`\`\`json
+{"durationMs":4,"error":{"cause":{"code":"ECONNREFUSED","message":"connect ECONNREFUSED 127.0.0.1:5432","name":"Error","stack":"Error: connect ECONNREFUSED ..."},"message":"Failed query: insert into \\"orders\\"","name":"Error","stack":"Error: Failed query ..."},"level":"error","message":"POST /orders 500 4ms","method":"POST","path":"/orders","requestId":"2e7a76d9-ac00-40aa-9349-473a892cbb33","status":500,"timestamp":"2026-12-03T18:14:45.471Z"}
+\`\`\`
+
+\`\`\`text
+23:44:45.529 warn GET /users/0 404 0ms { requestId: 'ec84dba5-…', method: 'GET', path: '/users/0', status: 404, durationMs: 0 }
+23:44:45.530 error POST /orders 500 0ms { requestId: '93770d6e-…', method: 'POST', path: '/orders', status: 500, durationMs: 0 }
+Error: Failed query: insert into "orders"
+    at src/routes/orders.ts:21:19
+Caused by: Error: connect ECONNREFUSED 127.0.0.1:5432
+    { code: 'ECONNREFUSED' }
+\`\`\`
+
+### Files (opt-in)
+With \`configureLogger({ file: true })\`, entries are also written as JSON lines, whatever the console format:
+
 \`\`\`
 logs/
-├── 2025-07-27.log.gz   ← archived previous days
-├── 2025-07-28.log      ← today's active log
-└── 2025-07-29.log
-\`\`\``,
+├── 2026-12-02.log.gz   ← older days, compressed
+└── 2026-12-03.log      ← today's file
+\`\`\`
+
+Rotation and retention: a day's file is continued in a new one at \`20m\`, and files are kept for \`14d\`. Change them with \`configureLogger({ file: { maxSize: '50m', maxFiles: '30d' } })\`.`,
 
     'logging-errors': `## Logging Errors
 
-**Pass the Error as the second argument.** It's the only form that keeps both the message and the stack.
-
-| Call | Written to the file |
-| --- | --- |
-| ✅ \`logger.error('Payment failed', err)\` | \`message: "Payment failed card declined"\` and \`stack\` |
-| ❌ \`logger.error('Payment failed', { error: err })\` | \`error: {}\`, so **no error message and no stack** |
-| ❌ \`logger.error(err)\` | **No message and no stack** |
-
-Winston appends the Error's message to yours, and copies any extra properties, such as \`code\`, onto the entry.
-
-**To add metadata**, copy the Error's fields into it. Winston only reads one such argument:
+**Pass the Error anywhere in the call.** Every form writes its name, message, stack, own fields and \`cause\` chain under \`error\`:
 
 \`\`\`ts
-import { logger } from '@qnx/winston'
-
-try {
-    await chargeCard(order)
-} catch (err) {
-    const error = err as Error
-    logger.error('Payment failed', { orderId: order.id, errorMessage: error.message, stack: error.stack })
-}
+logger.error('Payment failed', err)                  // message: 'Payment failed'
+logger.error('Payment failed', err, { orderId: 7 })  // with metadata, in either order
+logger.error('Payment failed', { error: err, orderId: 7 })
+logger.error(err)                                    // message: the error's message
+promise.catch(logger.error)                          // works unbound too
 \`\`\`
 
-**Uncaught exceptions** are also written, and the process keeps running because \`exitOnError\` is \`false\`. They can leave your app in a bad state, so decide whether you want to exit in your own handler.`,
+\`\`\`json
+{"error":{"message":"card declined","name":"Error","stack":"Error: card declined\\n    at ..."},"level":"error","message":"Payment failed","orderId":7,"timestamp":"..."}
+\`\`\`
+
+An \`ApiError\` from @qnx/errors keeps its \`status\`, \`code\` and field \`errors\`, and the error a database library wrapped is kept as \`cause\`. The logged error is copied, never changed. Circular causes, errors from another realm and properties that throw when read are handled, so logging never throws because of the error.
+
+**Request errors.** Don't log in each handler: with \`setResponseOptions({ onServerError: logServerError })\` and \`app.use(requestLogger)\`, every unexpected error is written once, in its request's entry. See request-logging.
+
+**Uncaught exceptions** are left to Node by default, which prints them to stderr and exits. \`configureLogger({ handleExceptions: true })\` writes them, and unhandled rejections, as \`error\` entries with \`exception: true\`, then exits with code 1.`,
 
     configuration: `## Configuration
 
-The logger comes pre-configured — no setup needed. Key defaults:
+The defaults need no code:
 
-| Setting | Value |
-| --- | --- |
-| Log directory | \`logs/\` (auto-created if missing) |
-| File name pattern | \`YYYY-MM-DD.log\` |
-| Max file size | \`20mb\` |
-| Retention | \`14 days\` |
-| Archive | Gzip compressed |
-| Exception handling | Enabled (unhandled exceptions are logged) |
-| Exit on error | \`false\` (the process keeps running after an uncaught exception) |
-| File format | JSON + timestamp + error stack |
+| Setting | Development | \`NODE_ENV=production\` | \`NODE_ENV=test\` |
+| --- | --- | --- | --- |
+| Level | \`debug\` | \`info\` | \`debug\` |
+| Console | Readable lines | JSON lines | Off |
+| Files | None | None | None |
 
-**Customizing**
+\`LOG_LEVEL\` changes the level in any environment.
 
-The package does not expose configuration options. To customize transports, formats, or log paths, wrap or fork the logger:
+**configureLogger** — call it once at startup. Only the options you pass change, and every module that imported \`logger\` uses them:
 
 \`\`\`ts
-import { createLogger, transports, format } from 'winston'
-import 'winston-daily-rotate-file'
+import { configureLogger } from '@qnx/winston'
 
-export const logger = createLogger({
-    transports: [
-        new transports.DailyRotateFile({
-            filename: 'logs/%DATE%.log',
-            datePattern: 'YYYY-MM-DD',
-            maxSize: '50m',
-            maxFiles: '30d',
-            format: format.combine(format.errors({ stack: true }), format.timestamp(), format.json())
-        })
-    ]
+configureLogger({
+    level: 'info',
+    defaultMeta: { service: 'orders-api' }, // added to every entry
+    file: true                              // also write daily files to ./logs
 })
+\`\`\`
+
+| Option | Default | Description |
+| --- | --- | --- |
+| \`level\` | \`LOG_LEVEL\`, else \`info\` in production and \`debug\` otherwise | The least severe level written |
+| \`format\` | \`json\` in production, \`pretty\` otherwise | How the console shows entries |
+| \`console\` | \`true\`, except under \`NODE_ENV=test\` | Whether entries are written to stdout |
+| \`file\` | \`false\` | \`true\`, or \`{ dir, maxSize, maxFiles }\` (defaults \`logs\`, \`20m\`, \`14d\`), to also write daily JSON files |
+| \`defaultMeta\` | None | Fields added to every entry. \`null\` removes them |
+| \`handleExceptions\` | \`false\` | Log uncaught exceptions and unhandled rejections, then exit with code 1 |
+
+An option of the wrong type, such as \`level: 'loud'\`, throws a \`TypeError\` and changes nothing. Don't use winston's \`logger.configure\`: it removes the formats.
+
+Use files on servers with a lasting disk. On containers and serverless hosts, log to the console and let the platform collect it.
+
+**0.x file output** (files only, no console):
+\`\`\`ts
+configureLogger({ file: true, console: false })
 \`\`\``,
 
     patterns: `## Common Patterns
 
-### Request logging middleware (Express)
+### Express API with @qnx/response
 \`\`\`ts
-import { logger } from '@qnx/winston'
+import { setResponseOptions } from '@qnx/response'
+import { logServerError, requestLogger } from '@qnx/winston'
 
-app.use((req, res, next) => {
-    logger.http(\`\${req.method} \${req.url}\`, {
-        ip: req.ip,
-        userAgent: req.headers['user-agent']
-    })
-    next()
-})
-\`\`\`
-
-### Error logging in try/catch
-\`\`\`ts
-import { logger } from '@qnx/winston'
-
-try {
-    await riskyOperation()
-} catch (error) {
-    logger.error('Operation failed', error as Error)
-}
+setResponseOptions({ onServerError: logServerError })
+app.use(requestLogger)
 \`\`\`
 
 ### Logging inside asyncValidatorHandler (@qnx/response)
+Entries get the request's \`requestId\`, \`method\` and \`path\` without passing \`req\`:
 \`\`\`ts
 import { asyncValidatorHandler } from '@qnx/response'
 import { logger } from '@qnx/winston'
 
 router.post('/items', asyncValidatorHandler(async (req) => {
-    logger.info('Creating item', { body: req.body })
     const item = await createItem(req.body)
     logger.info('Item created', { id: item.id })
     return item
 }))
 \`\`\`
 
-### Logging with structured metadata
+### A caught error you handle yourself
 \`\`\`ts
-logger.info('Payment processed', {
-    userId: 123,
-    amount: 49.99,
-    currency: 'USD',
-    transactionId: 'txn_abc123'
-})
+import { logger } from '@qnx/winston'
+
+try {
+    await sendReceipt(order)
+} catch (err) {
+    logger.warn('Receipt not sent', err, { orderId: order.id })
+}
+\`\`\`
+
+### Child logger per module
+\`\`\`ts
+const log = logger.child({ module: 'billing' })
+log.error('Charge failed', err)
+\`\`\`
+
+### Background jobs
+\`\`\`ts
+import { logger, withLogContext } from '@qnx/winston'
+
+queue.process((job) => withLogContext({ jobId: job.id }, () => handle(job)))
 \`\`\``
 }
 
@@ -203,10 +275,10 @@ export function registerLoggerDocsTool(server: McpServer) {
         'get-file-logger-docs',
         {
             ...readOnlyTool('@qnx/winston docs'),
-            description: 'Get documentation for @qnx/winston — zero-config Winston logger that writes structured JSON to daily-rotating files. Use when you need persistent, production-grade file logging with automatic retention and archiving. Read logging-errors before logging an Error: the common { error: err } form loses it. Pass "all" for the full reference.',
+            description: 'Get documentation for @qnx/winston — a shared Winston logger with sensible defaults: JSON lines in production, readable lines in development, optional daily-rotating files, Errors written with their stack and cause, and request logging for Express (requestLogger, logServerError for @qnx/response). Pass "all" for the full reference.',
             inputSchema: {
                 topic: z.enum(topics).describe(
-                    'usage | levels | output | logging-errors | configuration | patterns | all'
+                    'usage | request-logging | levels | output | logging-errors | configuration | patterns | all'
                 )
             }
         },

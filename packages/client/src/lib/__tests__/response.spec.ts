@@ -1,199 +1,60 @@
-import { ApiResponse, ApiSuccessResponse, ApiErrorResponse } from '../response'
-import { describe, expect, it } from 'vitest'
+import { ApiErrorResponse, ApiResponse, ApiSuccessResponse } from '@qnx/client'
 
 describe('ApiResponse', () => {
-    it('constructor initializes response object', () => {
-        const apiResponse = new ApiResponse()
-        expect(apiResponse).toBeDefined()
-        expect(apiResponse.getData()).toBeUndefined()
-        expect(apiResponse.getErrorCode()).toBeUndefined()
-        expect(apiResponse.getError()).toBeUndefined()
-        expect(apiResponse.getErrors()).toBeUndefined()
-        expect(apiResponse.getMessage()).toBeUndefined()
+    it('reads every field of a body', () => {
+        const response = new ApiResponse({
+            data: 1,
+            message: 'Check the form.',
+            error: 'Check the form.',
+            errorCode: 'validation_failed',
+            errors: { email: ['Email is invalid.'] }
+        })
+        expect(response.getData()).toBe(1)
+        expect(response.getMessage()).toBe('Check the form.')
+        expect(response.getError()).toBe('Check the form.')
+        expect(response.getErrorCode()).toBe('validation_failed')
+        expect(response.getErrors()).toEqual({ email: ['Email is invalid.'] })
     })
 
-    it('getData method returns correct data', () => {
-        const data = 'test data'
-        const apiResponse = new ApiResponse<string>({ data })
-        expect(apiResponse.getData()).toEqual(data)
-    })
-
-    it('getErrorCode method returns correct error code', () => {
-        const errorCode = 'test error code'
-        const apiResponse = new ApiResponse({ errorCode })
-        expect(apiResponse.getErrorCode()).toEqual(errorCode)
-    })
-
-    it('getError method returns correct error message', () => {
-        const error = 'test error message'
-        const apiResponse = new ApiResponse({ error })
-        expect(apiResponse.getError()).toEqual(error)
-    })
-
-    it('getErrors method returns correct errors object', () => {
-        const errors = { field1: ['error message 1'], field2: ['error message 2'] }
-        const apiResponse = new ApiResponse({ errors })
-        expect(apiResponse.getErrors()).toEqual(errors)
-    })
-
-    it('getMessage method returns correct message', () => {
-        const message = 'test message'
-        const apiResponse = new ApiResponse({ message })
-        expect(apiResponse.getMessage()).toEqual(message)
-    })
-
-    it('getData method returns undefined when data is not defined', () => {
-        const apiResponse = new ApiResponse()
-        expect(apiResponse.getData()).toBeUndefined()
-    })
-
-    it('getErrorCode method returns undefined when errorCode is not defined', () => {
-        const apiResponse = new ApiResponse()
-        expect(apiResponse.getErrorCode()).toBeUndefined()
-    })
-
-    it('getError method returns undefined when error is not defined', () => {
-        const apiResponse = new ApiResponse()
-        expect(apiResponse.getError()).toBeUndefined()
-    })
-
-    it('getErrors method returns undefined when errors is not defined', () => {
-        const apiResponse = new ApiResponse()
-        expect(apiResponse.getErrors()).toBeUndefined()
-    })
-
-    it('getMessage method returns undefined when message is not defined', () => {
-        const apiResponse = new ApiResponse()
-        expect(apiResponse.getMessage()).toBeUndefined()
-    })
-
-    it('ApiResponse instance returns undefined when response object is not defined', () => {
-        const apiResponse = new ApiResponse(undefined)
-        expect(apiResponse.getData()).toBeUndefined()
-        expect(apiResponse.getErrorCode()).toBeUndefined()
-        expect(apiResponse.getError()).toBeUndefined()
-        expect(apiResponse.getErrors()).toBeUndefined()
-        expect(apiResponse.getMessage()).toBeUndefined()
+    it('gives undefined for missing fields, and {} for missing field errors', () => {
+        for (const response of [new ApiResponse(), new ApiResponse({})]) {
+            expect(response.getData()).toBeUndefined()
+            expect(response.getMessage()).toBeUndefined()
+            expect(response.getError()).toBeUndefined()
+            expect(response.getErrorCode()).toBeUndefined()
+            expect(response.getErrors()).toEqual({})
+        }
     })
 })
 
 describe('ApiSuccessResponse', () => {
-    describe('getData', () => {
-        it('returns the data when it exists', () => {
-            const apiSuccessResponse = new ApiSuccessResponse<number>({
-                data: 42,
-                message: 'Success'
-            })
-            expect(apiSuccessResponse.getData()).toEqual(42)
-        })
+    it('reads the data and message', () => {
+        const response = new ApiSuccessResponse({ data: { id: 1 }, message: 'Found.', total: 31 })
+        expect(response.getData()).toEqual({ id: 1 })
+        expect(response.getMessage()).toBe('Found.')
     })
 
-    it('returns the data when it exists, even with heavy data', () => {
-        const heavyData: string[] = []
-
-        // Generate a large amount of data
-        for (let i = 0; i < 100000; i++) {
-            heavyData.push(`Data item ${i}`)
-        }
-
-        const apiSuccessResponse = new ApiSuccessResponse<string[]>({
-            data: heavyData,
-            message: 'Success'
-        })
-
-        expect(apiSuccessResponse.getData()).toEqual(heavyData)
-    })
-
-    describe('getMessage', () => {
-        it('returns the message when it exists', () => {
-            const apiSuccessResponse = new ApiSuccessResponse<number>({
-                data: 42,
-                message: 'Success'
-            })
-            expect(apiSuccessResponse.getMessage()).toEqual('Success')
-        })
+    it('gives undefined for a body without them', () => {
+        const response = new ApiSuccessResponse({})
+        expect(response.getData()).toBeUndefined()
+        expect(response.getMessage()).toBeUndefined()
     })
 })
 
 describe('ApiErrorResponse', () => {
-    describe('getError', () => {
-        it('returns the error message when it exists', () => {
-            const response = {
-                error: 'Something went wrong',
-                errors: {}
-            }
-            const apiErrorResponse = new ApiErrorResponse(response)
-
-            const result = apiErrorResponse.getError()
-
-            expect(result).toEqual('Something went wrong')
+    it('reads the error, code and field errors', () => {
+        const response = new ApiErrorResponse({
+            message: 'Email is taken.',
+            error: 'Email is taken.',
+            errorCode: 'conflict',
+            errors: { email: ['Email is taken.'] }
         })
-
-        it('returns undefined when the error message does not exist', () => {
-            const response = {
-                errors: {}
-            }
-            const apiErrorResponse = new ApiErrorResponse(response)
-
-            const result = apiErrorResponse.getError()
-
-            expect(result).toBeUndefined()
-        })
+        expect(response.getError()).toBe('Email is taken.')
+        expect(response.getErrorCode()).toBe('conflict')
+        expect(response.getErrors()).toEqual({ email: ['Email is taken.'] })
     })
 
-    describe('getErrors', () => {
-        it('returns the error message when they exist', () => {
-            const response = {
-                error: 'Something went wrong',
-                errors: {
-                    email: ['Email is required', 'Email format is invalid']
-                }
-            }
-            const apiErrorResponse = new ApiErrorResponse(response)
-
-            const result = apiErrorResponse.getErrors()
-
-            expect(result).toEqual({
-                email: ['Email is required', 'Email format is invalid']
-            })
-        })
-
-        it('returns undefined when the error message do not exist', () => {
-            const response = {
-                error: 'Something went wrong'
-            }
-            const apiErrorResponse = new ApiErrorResponse(response)
-
-            const result = apiErrorResponse.getErrors()
-
-            expect(result).toBeUndefined()
-        })
-    })
-
-    describe('getErrorCode', () => {
-        it('returns the error code when it exists', () => {
-            const response = {
-                errorCode: '400',
-                error: 'Something went wrong',
-                errors: {}
-            }
-            const apiErrorResponse = new ApiErrorResponse(response)
-
-            const result = apiErrorResponse.getErrorCode()
-
-            expect(result).toEqual('400')
-        })
-
-        it('returns undefined when the error code does not exist', () => {
-            const response = {
-                error: 'Something went wrong',
-                errors: {}
-            }
-            const apiErrorResponse = new ApiErrorResponse(response)
-
-            const result = apiErrorResponse.getErrorCode()
-
-            expect(result).toBeUndefined()
-        })
+    it('gives {} for an error without field errors', () => {
+        expect(new ApiErrorResponse({ errorCode: 'not_found', error: 'Not found.' }).getErrors()).toEqual({})
     })
 })

@@ -7,7 +7,14 @@
   "targets": {
     "build": {
       "executor": "nx:run-commands",
-      "outputs": ["{workspaceRoot}/packages/client/dist"],
+      "inputs": [
+        "default",
+        "^default",
+        "{workspaceRoot}/tools/scripts/esm-declarations.mjs"
+      ],
+      "outputs": [
+        "{workspaceRoot}/packages/client/dist"
+      ],
       "options": {
         "commands": [
           {
@@ -27,11 +34,13 @@
     },
     "test": {
       "executor": "nx:run-commands",
-      "outputs": ["{workspaceRoot}/coverage/packages/client"],
+      "outputs": [
+        "{workspaceRoot}/coverage/packages/client"
+      ],
       "options": {
         "command": "vitest run",
         "cwd": "packages/client",
-        "passWithNoTests": true,
+        "passWithNoTests": false,
         "coverage.reportsDirectory": "../../coverage/packages/client"
       }
     },
@@ -44,6 +53,26 @@
             "forwardAllArgs": true
           }
         ],
+        "cwd": "packages/client"
+      }
+    },
+    "test-package": {
+      "executor": "nx:run-commands",
+      "dependsOn": [
+        "build"
+      ],
+      "cache": true,
+      "inputs": [
+        "default",
+        "^default"
+      ],
+      "options": {
+        "commands": [
+          "vitest run -c vitest.package.config.mts",
+          "tsc -p package-tests/tsconfig.json",
+          "tsc -p package-tests/types/tsconfig.json"
+        ],
+        "parallel": false,
         "cwd": "packages/client"
       }
     }

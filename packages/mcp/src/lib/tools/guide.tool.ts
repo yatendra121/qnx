@@ -23,51 +23,52 @@ npm install @qnx/response @qnx/errors express zod@4
 \`\`\`ts
 import express from 'express'
 import { z } from 'zod'
-import { ApiResponse, initializeApiResponse, resourceRoute } from '@qnx/response'
-import { ApiError } from '@qnx/errors'
+import { apiErrorHandler, asyncValidatorHandler, initializeApiResponse, notFoundHandler } from '@qnx/response'
+import { NotFoundError } from '@qnx/errors'
 
 const app = express()
 app.use(express.json()) // without this, req.body is empty and validation fails
 
-const ItemSchema = z.object({ name: z.string().min(1) })
+const itemBody = z.object({ name: z.string().min(1) })
+const itemParams = z.object({ id: z.coerce.number().int() })
 const items = new Map([[1, { id: 1, name: 'First' }]]) // replace with your database
 
-const findItem = (id: string) => {
-    const item = items.get(Number(id))
-    if (!item) throw new ApiError('Item not found.', 404)
+const findItem = (id: number) => {
+    const item = items.get(id)
+    if (!item) throw new NotFoundError('Item not found.')
     return item
 }
 
 const router = express.Router()
-resourceRoute(router, {
-    findAll: async () => [...items.values()],
-    findOne: async (req) => findItem(req.params.id as string),
-    create: async (req) => {
-        const item = { id: items.size + 1, ...ItemSchema.parse(req.body) }
-        items.set(item.id, item)
-        return ApiResponse.getInstance().setStatusCode(201).setData(item).setMessage('Created.')
-    },
-    update: async (req) => {
-        const item = { ...findItem(req.params.id as string), ...ItemSchema.parse(req.body) }
-        items.set(item.id, item)
-        return initializeApiResponse().setData(item).setMessage('Updated.')
-    },
-    remove: async (req) => {
-        items.delete(findItem(req.params.id as string).id)
-        // A method that returns nothing responds with an HTML 404
-        return initializeApiResponse().setMessage('Deleted.')
-    }
-})
+router.get('/', asyncValidatorHandler(async () => [...items.values()]))
+router.get('/:id', asyncValidatorHandler({ params: itemParams }, async (req) => findItem(req.params.id)))
+router.post('/', asyncValidatorHandler({ body: itemBody }, async (req) => {
+    const item = { id: items.size + 1, ...req.body }
+    items.set(item.id, item)
+    return initializeApiResponse().setStatusCode(201).setData(item).setMessage('Created.')
+}))
+router.put('/:id', asyncValidatorHandler({ params: itemParams, body: itemBody }, async (req) => {
+    const item = { ...findItem(req.params.id), ...req.body }
+    items.set(item.id, item)
+    return initializeApiResponse().setData(item).setMessage('Updated.')
+}))
+router.delete('/:id', asyncValidatorHandler({ params: itemParams }, async (req) => {
+    items.delete(findItem(req.params.id).id)
+    // Returning nothing sends 204 No Content
+}))
 app.use('/items', router)
+
+app.use(notFoundHandler) // unknown routes get a JSON 404
+app.use(apiErrorHandler) // malformed JSON and next(err) get a JSON error
 \`\`\`
 
 | Request | Response |
 | --- | --- |
 | \`GET /items\` | 200 \`{ data: [...] }\` |
-| \`GET /items/99\` | 404 \`{ message: 'Item not found.' }\` |
+| \`GET /items/99\` | 404 \`{ message: 'Item not found.', error, errorCode: 'not_found' }\` |
 | \`POST /items\` with a valid body | 201 \`{ data, message }\` |
-| \`POST /items\` with \`{ name: '' }\` | 400 \`{ errors: { name: [...] }, error }\` |
-| \`DELETE /items/1\` | 200 \`{ message: 'Deleted.' }\` |
+| \`POST /items\` with \`{ name: '' }\` | 400 \`{ message, error, errorCode: 'validation_failed', errors: { name: [...] } }\` |
+| \`DELETE /items/1\` | 204, no body |
 
 Before production, see the production-checklist guide.`
     },
@@ -77,48 +78,41 @@ Before production, see the production-checklist guide.`
 
 Uses \`@qnx/client\` to read what \`@qnx/response\` sends. Install with \`npm install @qnx/client\`.
 
-**Check \`response.ok\` to detect failure.** \`getError()\` is only set on validation responses, and \`data\` is absent from message-only successes such as a delete. See get-client-docs with topic handling-responses for the full table.
+**Read the body with the class for it.** The status says whether the request succeeded; \`ApiSuccessResponse\` and \`ApiErrorResponse\` give typed access to the body.
 
 \`\`\`ts
-import { ApiResponse } from '@qnx/client'
-import type { ApiResponseValue } from '@qnx/client'
+import { ApiErrorResponse, ApiSuccessResponse } from '@qnx/client'
 
 export async function apiRequest<T>(path: string, init?: RequestInit) {
-    const response = await fetch(path, {
+    const res = await fetch(path, {
         ...init,
         // Without this, express.json() leaves req.body empty and validation fails
         headers: { 'Content-Type': 'application/json', ...init?.headers }
     })
-    // A route that returned nothing responds with an HTML 404
-    const raw: ApiResponseValue<T> = await response.json().catch(() => ({}))
-    const res = new ApiResponse<T>(raw)
-
-    if (response.ok) {
-        return { ok: true as const, data: res.getData(), message: res.getMessage() }
-    }
-    return {
-        ok: false as const,
-        status: response.status,
-        // error on validation responses, message on 401, ApiError and ServerError
-        message: res.getError() ?? res.getMessage() ?? 'Something went wrong.',
-        fieldErrors: res.getErrors(),
-        errorCode: res.getErrorCode()
-    }
+    // A 204 has no body
+    const body = res.status === 204 ? {} : await res.json()
+    return res.ok ? new ApiSuccessResponse<T>(body) : new ApiErrorResponse(body)
 }
 \`\`\`
 
-**Using it**
+**Using it**: an error has \`getErrorCode()\`, \`getError()\` (always safe to show) and \`getErrors()\` (\`{}\` when there are none).
 
 \`\`\`text
 const result = await apiRequest<User>('/api/users', { method: 'POST', body: JSON.stringify(form) })
-
-if (result.ok) showToast(result.message)
-else if (result.status === 401) redirectToLogin()
-else if (result.fieldErrors) showFieldErrors(result.fieldErrors)
-else showToast(result.message)
+if (result instanceof ApiErrorResponse) {
+    if (result.getErrorCode() === 'unauthenticated') redirectToLogin()
+    else if (result.getErrorCode() === 'validation_failed') showFieldErrors(result.getErrors())
+    else showToast(result.getError())
+} else {
+    showToast(result.getMessage())
+}
 \`\`\`
 
-On an unexpected 500, the body holds \`serverError\` with a stack trace. This helper never shows it to the user. To stop it being sent at all, see the production-checklist guide.`
+\`fetch\` rejects when the server can't be reached, and \`res.json()\` throws for a body that isn't JSON, such as a proxy's HTML error page: catch those around the call.
+
+With axios, Angular or ofetch, pass the body they give you to the same classes: get-client-docs with topic other-libraries.
+
+If the server turns on \`exposeServerError\`, an unexpected 500 also holds \`serverError\` with a stack trace. Use it to debug, never show it.`
     },
     'auth-session': {
         packages: ['crypto', 'response', 'errors'],
@@ -180,7 +174,7 @@ router.post('/logout', asyncValidatorHandler(async (req) => {
 }))
 \`\`\`
 
-Every failure above responds 401 with the same body: \`{ errorCode: 'unauthenticated', message: 'Unauthenticated' }\`. The message you pass only shows up in your own code and logs, so a client can't tell an expired session from a bad token.
+Every failure above responds 401 with \`{ message, error, errorCode: 'unauthenticated' }\`, where \`message\` is the one you pass, such as 'Session expired'. Clients can show it, and check \`errorCode\` to send the user to sign in. For login itself, use one message for a wrong email and a wrong password, so the response doesn't reveal which accounts exist.
 
 Storing the token in an \`httpOnly\` cookie rather than in JavaScript protects it from cross-site scripting. If you do, read it from the cookie in \`requireSession\` and add CSRF protection.`
     },
@@ -192,16 +186,17 @@ What the happy-path docs don't show. Each item is a real behaviour of the packag
 
 ## \`@qnx/response\` and \`@qnx/errors\`
 
-- [ ] **Stop stack traces reaching clients.** Any error that isn't a @qnx/errors class or ZodError is sent with its message and stack trace, in every environment. Use \`safeHandler\`: get-response-docs with pattern server-error.
-- [ ] **Log your errors.** \`setCallback\` only sees unexpected errors. Log the original yourself before throwing \`ServerError\` or \`ApiError\`.
-- [ ] **Return something from every route.** A handler that returns nothing calls \`next()\`, usually ending in an HTML 404: get-response-docs with pattern handler-return-values.
+- [ ] **Keep \`exposeServerError\` off in production.** It's off by default; if you turn it on for development, tie it to the environment, because it sends the message and stack trace of unexpected errors: get-response-docs with pattern server-error.
+- [ ] **Log your errors.** \`onServerError(error, req)\` only sees unexpected errors. Log the original yourself before throwing \`ServerError\` or \`ApiError\`.
+- [ ] **Convert database errors in one place.** Use the \`mapError\` option instead of a try/catch around each query, for example to send 409 for a unique violation.
+- [ ] **Register \`notFoundHandler\` and \`apiErrorHandler\` after your routes,** so unmatched routes get a JSON 404, malformed JSON gets 400 and oversized bodies 413 instead of 500.
+- [ ] **Return a body where the client expects one.** A route that returns nothing answers 204 No Content, and middleware mounted with \`app.use()\` continues to the next handler: get-response-docs with pattern handler-return-values.
 - [ ] **Set non-200 statuses.** A create responds 200 unless you call \`setStatusCode(201)\`.
-- [ ] **Don't rely on \`UnauthenticatedUserError\` or \`ValidationError\` messages** to reach the client. Neither does.
-- [ ] **Call \`setErrorCodes\` once at startup,** if you change the codes.
+- [ ] **Don't rely on the \`ValidationError\` message** to reach the client. The first field error is sent instead. \`UnauthenticatedUserError\` messages are sent, so keep them safe to show.
 
 ## \`@qnx/client\`
 
-- [ ] **Check \`response.ok\` or the status.** \`getError()\` is undefined on 401, 409 and 500: get-client-docs with topic handling-responses.
+- [ ] **Decide success from the status** (\`res.ok\`), then read the body with \`ApiSuccessResponse\` or \`ApiErrorResponse\`: get-client-docs with topic handling-responses.
 - [ ] **Send \`Content-Type: application/json\`** on requests with a JSON body.
 
 ## \`@qnx/crypto\`
@@ -214,10 +209,11 @@ What the happy-path docs don't show. Each item is a real behaviour of the packag
 
 ## \`@qnx/winston\`
 
-- [ ] **Log errors with \`logger.error('message', err)\`.** \`{ error: err }\` writes \`{}\`: get-file-logger-docs with topic logging-errors.
-- [ ] **Give it a writable working directory.** Importing it creates \`./logs\`, and the import throws if that fails, as it would on a read-only filesystem. It has no console transport, so on hosts without lasting disks, such as serverless platforms, use your own logger instead.
-- [ ] **Don't log secrets.** Metadata is written as it is, so avoid logging whole request bodies with passwords or tokens.
-- [ ] **Decide what happens after an uncaught exception.** The logger keeps the process running.
+- [ ] **Log requests and unexpected errors once:** \`app.use(requestLogger)\` before your routes and \`setResponseOptions({ onServerError: logServerError })\`. Don't log and rethrow in handlers: get-file-logger-docs with topic request-logging.
+- [ ] **Set \`NODE_ENV=production\`,** so the console writes JSON lines at level \`info\`. \`LOG_LEVEL\` changes the level.
+- [ ] **Choose console or files.** On containers and serverless hosts, keep the console and let the platform collect it. Turn on \`configureLogger({ file: true })\` only on servers with a lasting, writable disk.
+- [ ] **Don't log secrets.** Metadata is written as it is, so avoid logging whole request bodies with passwords or tokens. Paths are logged without their query string.
+- [ ] **Decide about uncaught exceptions.** By default Node prints them and exits. \`configureLogger({ handleExceptions: true })\` logs them first, then exits with code 1.
 
 ## \`@qnx/log\`
 

@@ -1,15 +1,37 @@
 # @qnx/client
 
-`@qnx/client` provides utility classes and types to help standardize and simplify handling of API responses on the client side. It supports typed access to data, messages, and errors from server responses.
+`@qnx/client` gives you typed access to the JSON bodies an API built with [`@qnx/response`](https://github.com/yatendra121/qnx/tree/main/packages/response) sends: the data and message of a success, and the message, code and field errors of an error. Use it with any HTTP library: you fetch the body, it collects the fields.
 
 > 🤖 MCP Server: `https://qnx-mcp-server.vercel.app/mcp/client`
 
+---
+
+## 📑 Table of Contents
+
+- [Features](#-features)
+- [Installation](#-installation)
+- [Quick start](#-quick-start)
+- [Usage](#-usage)
+  - [A success](#a-success)
+  - [An error](#an-error)
+  - [When you don't know which](#when-you-dont-know-which)
+  - [With axios](#with-axios)
+  - [Typing bodies](#typing-bodies)
+- [Reference](#-reference)
+- [Upgrading from 0.x](#-upgrading-from-0x)
+- [MCP Server](#-mcp-server)
+- [Contributing](#-contributing)
+- [License](#-license)
+
 ## ✨ Features
 
-- Typed wrappers for API responses
-- Easy parsing of both success and error responses
-- Works well with any REST API response structure
-- Improves code readability and error handling consistency
+| Feature | Description |
+| ------- | ----------- |
+| 🎯 **Typed data** | `getData()` returns the type you declare |
+| 📝 **Form-ready field errors** | `getErrors()` is always an object, such as `{ email: ['Email is taken.'] }` |
+| 🔌 **Any HTTP library** | It reads a body you already have, so `fetch`, axios, Angular and ofetch all work |
+| 🪶 **No dependencies** | It runs in browsers and Node.js 18+ |
+| 🔗 **Matches the server** | Its types match what `@qnx/response` 1.0 sends, and a test checks they stay that way |
 
 ## 📦 Installation
 
@@ -24,124 +46,135 @@ yarn add @qnx/client
 pnpm install @qnx/client
 ```
 
-## 🚀 Usage
-
-### General API Response
+## 🚀 Quick start
 
 ```ts
-import { ApiResponse } from '@qnx/client'
+import { ApiErrorResponse, ApiSuccessResponse } from '@qnx/client'
 
-const res = {
-  data: 10,
-  errorCode: 'ERR002',
-  error: 'An error occurred',
-  errors: {
-    field1: ['Error message 1', 'Error message 2'],
-    field2: ['Error message 3']
-  },
-  message: 'Request successful.',
-  serverError: {
-    code: 500,
-    message: 'Internal server error'
-  }
+type User = { id: number; name: string }
+
+const res = await fetch('/api/users/7')
+const body = await res.json()
+
+if (res.ok) {
+  const user = new ApiSuccessResponse<User>(body).getData()
+  console.log(user.name)
+} else {
+  const error = new ApiErrorResponse(body)
+  console.error(error.getErrorCode(), error.getError()) // 'not_found' 'No such user.'
 }
-
-const apiRes = ApiResponse(res)
-
-const data = apiRes.getData()
-const message = apiRes.getMessage()
-const errors = apiRes.getErrors()
-const error = apiRes.getError()
-const errorCode = apiRes.getErrorCode()
 ```
 
-### Success Response
+## 🧩 Usage
+
+### A success
 
 ```ts
-import { ApiSuccessResponse } from '@qnx/client'
+const response = new ApiSuccessResponse<User>(body)
 
-const res = {
-  data: 10,
-  message: 'Request successful.'
-}
-
-const apiRes = ApiSuccessResponse(res)
-
-const data = apiRes.getData()
-const message = apiRes.getMessage()
+response.getData() // User
+response.getMessage() // 'User created.', or undefined
 ```
 
-### Error Response
+`getData()` returns the type you declare. Nothing checks the body at runtime.
+
+### An error
 
 ```ts
-import { ApiErrorResponse } from '@qnx/client'
+const error = new ApiErrorResponse(body)
 
-const res = {
-  errorCode: 'ERR002',
-  error: 'An error occurred',
-  errors: {
-    field1: ['Error message 1', 'Error message 2'],
-    field2: ['Error message 3']
-  }
-}
-
-const apiRes = ApiErrorResponse(res)
-
-const errors = apiRes.getErrors()
-const error = apiRes.getError()
-const errorCode = apiRes.getErrorCode()
+error.getError() // 'Email is taken.', safe to show to the user
+error.getErrorCode() // 'conflict', a stable string to switch on
+error.getErrors() // { email: ['Email is taken.'] }, or {} when there are none
 ```
 
-## 📘 Types
+Show field errors next to their inputs:
 
-### `ApiResponseValue<T>`
+```ts
+if (error.getErrorCode() === 'validation_failed') form.setErrors(error.getErrors())
+else toast(error.getError())
+```
+
+### When you don't know which
+
+`ApiResponse` has every getter. An error body always has an `errorCode`, and a success never does:
+
+```ts
+const response = new ApiResponse<User>(body)
+
+if (response.getErrorCode()) toast(response.getError())
+else show(response.getData()) // User | undefined
+```
+
+### With axios
+
+axios throws for an error status. Its body is in `error.response.data`:
+
+```ts
+try {
+  const { data: body } = await axios.get('/api/users/7')
+  show(new ApiSuccessResponse<User>(body).getData())
+} catch (thrown) {
+  if (!axios.isAxiosError(thrown) || !thrown.response) throw thrown // no response, such as a network error
+  toast(new ApiErrorResponse(thrown.response.data).getError())
+}
+```
+
+### Typing bodies
+
+The body types describe what `@qnx/response` sends, for example to type a body before you read it:
 
 ```ts
 import type { ApiResponseValue } from '@qnx/client'
 
-const response: ApiResponseValue<number> = {
-  data: 10,
-  errorCode: 'ERR002',
-  error: 'An error occurred',
-  errors: {
-    field1: ['Error message 1', 'Error message 2'],
-    field2: ['Error message 3']
-  },
-  message: 'Request successful.',
-  serverError: {
-    code: 500,
-    message: 'Internal server error'
-  }
-}
+const body: ApiResponseValue<User> = await res.json()
 ```
 
-### `ApiSuccessResponseValue<T>`
+## 📘 Reference
 
-```ts
-import type { ApiSuccessResponseValue } from '@qnx/client'
+### `ApiSuccessResponse<T>`
 
-const successResponse: ApiSuccessResponseValue<number> = {
-  data: 10,
-  message: 'Request successful.'
-}
-```
+| Method | Returns |
+| ------ | ------- |
+| `getData()` | `T` |
+| `getMessage()` | `string \| undefined` |
 
-### `ApiErrorResponseValue`
+### `ApiErrorResponse`
 
-```ts
-import type { ApiErrorResponseValue } from '@qnx/client'
+| Method | Returns |
+| ------ | ------- |
+| `getError()` | `string \| undefined`: the message, safe to show |
+| `getErrorCode()` | `string`, such as `'validation_failed'`, `'not_found'` or `'server_error'` |
+| `getErrors()` | `ApiResponseErrors`: `{}` when there are none |
 
-const errorResponse: ApiErrorResponseValue = {
-  errors: {
-    field1: ['Error message 1', 'Error message 2'],
-    field2: ['Error message 3']
-  },
-  error: 'An error occurred',
-  errorCode: 'ERR002'
-}
-```
+### `ApiResponse<T>`
 
----
+`getData()` (`T \| undefined`), `getMessage()`, `getError()`, `getErrorCode()` (`string \| undefined`) and `getErrors()` (`ApiResponseErrors`).
+
+### Types
+
+| Type | Shape |
+| ---- | ----- |
+| `ApiResponseValue<T>` | Any body: `data`, `message`, `error`, `errorCode`, `errors`, `serverError` and your own fields, all optional |
+| `ApiSuccessResponseValue<T>` | `{ data?: T; message?: string }` and your own fields |
+| `ApiErrorResponseValue` | `{ errorCode: string; message?; error?; errors?; serverError? }` |
+| `ApiResponseErrors` | `Record<string, string[]>` |
+
+`serverError` is only sent when the server turns on `exposeServerError`, for development.
+
+## ⬆️ Upgrading from 0.x
+
+The classes and types keep their names. What changed:
+
+| 0.x | 1.0 |
+| --- | --- |
+| `getErrors()` returns `undefined` when there are none | It returns `{}` |
+| `ApiSuccessResponse.getMessage()` is typed `string` | `string \| undefined`, as the server may leave it out |
+| `ApiErrorResponse.getError()` is typed `string` | `string \| undefined` |
+| `ApiErrorResponseValue` needs `errors` and `error` | It needs `errorCode`, which `@qnx/response` 1.0 always sends |
+| `T` defaults to `any` | `unknown`: pass the type, as in `new ApiResponse<User>(body)` |
+| `serverError: any` | Typed as `{ name?; message?; stack? }` |
+| The IIFE build for `<script>` tags | Removed. Load the ESM build from a CDN, such as `https://cdn.jsdelivr.net/npm/@qnx/client/+esm` |
 
 ## 🤖 MCP Server
 

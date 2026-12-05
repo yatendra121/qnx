@@ -18,7 +18,7 @@ const packageTools: Record<string, { title: string; tools: ToolRow[] }> = {
         title: '`@qnx/errors`',
         tools: [
             ['get-error-class-docs', 'Constructor signature, methods, examples, and what each error class sends to the client'],
-            ['build-api-error', 'Instantiate a real error class: see its code, errorResponse and HTTP response']
+            ['build-api-error', 'Instantiate a real error class: see its status, errors, code and HTTP response']
         ]
     },
     response: {
@@ -32,8 +32,8 @@ const packageTools: Record<string, { title: string; tools: ToolRow[] }> = {
     client: {
         title: '`@qnx/client`',
         tools: [
-            ['get-client-docs', 'Detecting failures reliably, response classes, TypeScript types, and usage patterns'],
-            ['build-client-response', 'See what each getter returns for your values']
+            ['get-client-docs', 'Typed access to success and error bodies with fetch, axios, Angular or ofetch, types and upgrading'],
+            ['build-client-response', 'See what the @qnx/client getters return for a body']
         ]
     },
     crypto: {
@@ -44,10 +44,10 @@ const packageTools: Record<string, { title: string; tools: ToolRow[] }> = {
         ]
     },
     winston: {
-        title: '`@qnx/winston` (file logger)',
+        title: '`@qnx/winston` (logger)',
         tools: [
-            ['get-file-logger-docs', 'Usage, levels, logging errors, file output format, configuration, and patterns'],
-            ['build-file-log-entry', 'Preview the JSON a logger call writes to the file']
+            ['get-file-logger-docs', 'Usage, request logging, levels, output format, logging errors, configuration, and patterns'],
+            ['build-file-log-entry', 'Preview the JSON line a logger call writes']
         ]
     },
     log: {

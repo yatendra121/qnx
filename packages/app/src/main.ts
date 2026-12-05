@@ -3,40 +3,38 @@
  * This is only a minimal backend to get started.
  */
 
-import { ApiResponseErrorsValue, ValidationError } from '@qnx/errors'
+import { ApiError, InvalidValueError, UnauthenticatedUserError, ValidationError } from '@qnx/errors'
+import type { FieldErrors } from '@qnx/errors'
 import {
+    apiErrorHandler,
     asyncValidatorHandler,
+    errorApiResponse,
     initializeApiResponse,
-    invalidApiResponse,
-    invalidValueApiResponse,
-    throwInvalidValueApiResponse,
-    unauthenticateApiResponse,
-    setCallback,
+    notFoundHandler,
+    setResponseOptions,
     ApiResponse
 } from '@qnx/response'
-import { setErrorCodes } from '@qnx/errors'
-import { logger } from '@qnx/winston'
-import express, { urlencoded } from 'express'
-import type { Express } from 'express'
-import z from 'zod/v4'
-import * as zm from 'zod/v4/mini'
+import { createLogger, logServerError, requestLogger } from '@qnx/pino'
+import express from 'express'
+import { z } from 'zod'
+import * as zm from 'zod/mini'
 import * as path from 'path'
-import { json } from 'body-parser'
-import { ApiError, InvalidValueError } from '@qnx/errors'
 import { decryptAuthToken, generateAuthToken } from '@qnx/crypto'
 
+const logger = createLogger({ base: { service: 'app' } })
 const app = express()
 
-app.use('/assets', express.static(path.join(__dirname, 'assets')))
-app.use(urlencoded({ extended: true }))
-app.use(json())
+app.use('/assets', express.static(path.join(__dirname, 'assets'))) // before requestLogger: not logged
+// Before the routes, so every request is logged and has a request id.
+app.use(requestLogger(logger))
+app.use(express.urlencoded({ extended: true }))
+app.use(express.json())
 
-setCallback({
-    logger: {
-        serverError: (error) => {
-            logger.error('API Handler:', error)
-        }
-    }
+setResponseOptions({
+    // A development app: show unexpected errors in the response. The default hides them.
+    exposeServerError: true,
+    // Logs an unexpected error in its request's log entry.
+    onServerError: logServerError
 })
 
 app.get(
@@ -63,7 +61,7 @@ app.get(
 app.get(
     '/additional-data',
     asyncValidatorHandler(async () => {
-        return ApiResponse.getInstance().setAdditional({ data: { foo: 'additional' }, test: 'ok' })
+        return ApiResponse.getInstance().setAdditional({ foo: 'additional', test: 'ok' })
     })
 )
 
@@ -72,40 +70,35 @@ app.get(
     asyncValidatorHandler(async () => {
         return ApiResponse.getInstance()
             .setData({ foo: 'bar' })
-            .setAdditional({ data: { foo: 'additional' }, test: 'ok' })
+            .setAdditional({ test: 'ok' })
     })
 )
 
 app.get(
     '/invalid-value',
-    asyncValidatorHandler(async (req, res) => {
-        const errorKey = 'foo'
-        const errorMessage = 'Foo is required.'
-        return invalidValueApiResponse(res, errorKey, errorMessage)
+    asyncValidatorHandler(async (_req, res) => {
+        // Sending an error without throwing, as code outside asyncValidatorHandler does.
+        return errorApiResponse(res, new InvalidValueError('Foo is required.', { key: 'foo' }))
     })
 )
 
 app.get(
     '/invalid-api',
-    asyncValidatorHandler(async (req, res) => {
-        const errors = ApiResponseErrorsValue.getInstance()
-            .addError('foo', 'Foo is required.')
-            .addError('bar', 'Bar is required.')
-            .getErrors()
-
-        return invalidApiResponse(res, errors)
+    asyncValidatorHandler(async (_req, res) => {
+        const errors: FieldErrors = { foo: 'Foo is required.', bar: 'Bar is required.' }
+        return errorApiResponse(res, new ValidationError('Foo is required.', { errors }))
     })
 )
 
 app.get(
     '/validation-error',
     asyncValidatorHandler(() => {
-        const errors = ApiResponseErrorsValue.getInstance()
-            .addError('foo', 'Foo is required.')
-            .addError('bar', 'Bar is required.')
-            .getErrors()
+        const errors: Record<string, string[]> = {}
+        ;(errors['foo'] ??= []).push('Foo is required.')
+        ;(errors['bar'] ??= []).push('Bar is required.')
 
-        throw new ValidationError('Errors', { errRes: { errors } })
+        // The message is sent only without field errors; here it's the first field error.
+        throw new ValidationError('Validation failed', { errors })
     })
 )
 
@@ -117,18 +110,11 @@ app.get(
 )
 
 app.get(
-    '/throw-invalid-value-error',
-    asyncValidatorHandler(async () => {
-        return throwInvalidValueApiResponse('foo', 'Foo is required.')
-    })
-)
-
-app.get(
     '/double-send',
-    asyncValidatorHandler(async (req, res) => {
+    asyncValidatorHandler(async (_req, res) => {
         // Intentionally missing `return` — the handler keeps running after the
         // response is sent and the headersSent guard must swallow the second send.
-        invalidValueApiResponse(res, 'foo', 'Foo is required.')
+        errorApiResponse(res, new InvalidValueError('Foo is required.', { key: 'foo' }))
         return { message: 'should never be sent' }
     })
 )
@@ -136,7 +122,7 @@ app.get(
 app.get(
     '/api-error',
     asyncValidatorHandler(async () => {
-        throw new ApiError('Conflict detected.', 409)
+        throw new ApiError('Conflict detected.', { status: 409 })
     })
 )
 
@@ -215,8 +201,8 @@ app.get(
 
 app.get(
     '/unauthenticated-error',
-    asyncValidatorHandler(async (_req, res) => {
-        return unauthenticateApiResponse(res)
+    asyncValidatorHandler(async () => {
+        throw new UnauthenticatedUserError()
     })
 )
 
@@ -226,13 +212,42 @@ app.get(
         throw new Error('Logger testing.')
     })
 )
-//@ts-expect-error - intentionally passing undefined to test invalid function value handling
-app.get('/check-invalid-function-value', asyncValidatorHandler(undefined))
+app.post(
+    '/users',
+    // Validates the body before the function runs; req.body is typed from the schema.
+    asyncValidatorHandler(
+        { body: z.object({ name: z.string(), email: z.email() }) },
+        async (req) => {
+            return initializeApiResponse()
+                .setStatusCode(201)
+                .setData(req.body)
+                .setMessage('User created successfully.')
+        }
+    )
+)
+
+app.delete(
+    '/users/:id',
+    asyncValidatorHandler(async () => {
+        // Returning nothing from a route sends 204 No Content.
+    })
+)
+
+// Middleware mounted with use() continues to the routes below when it returns nothing.
+const account = express.Router()
+account.use(
+    asyncValidatorHandler(async (req, res) => {
+        if (req.get('authorization') !== 'Bearer test') throw new UnauthenticatedUserError()
+        res.locals['user'] = 'test'
+    })
+)
+account.get('/me', asyncValidatorHandler(async (_req, res) => ({ user: res.locals['user'] }))
+)
+app.use('/account', account)
 
 app.get(
     '/generate-token',
     asyncValidatorHandler(async () => {
-        // const secret = await toPKCS8Secret(process.env['ENCRYPTION_SECRET_JWT'] ?? '', 'ES256')
         return await generateAuthToken('12345')
     })
 )
@@ -246,23 +261,13 @@ app.get(
     })
 )
 
+app.use(notFoundHandler)
+app.use(apiErrorHandler)
+
 const port = process.env.PORT || 3333
 const server = app.listen(port, () => {
-    console.log(`Listening at http://localhost:${port}/`)
+    logger.info(`Listening at http://localhost:${port}/`)
 })
-server.on('error', console.error)
+server.on('error', (error) => logger.error({ err: error }, 'Server error'))
 
-export class AppInstance {
-    static instance: Express
-
-    static getInstance(): Express {
-        if (!AppInstance.instance) {
-            AppInstance.instance = app
-        }
-
-        return app
-    }
-}
 export default app
-
-export { setErrorCodes }

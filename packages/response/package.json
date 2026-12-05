@@ -1,6 +1,6 @@
 {
   "name": "@qnx/response",
-  "description": "Collection of async functions for express response",
+  "description": "Express handlers that validate requests, send consistent JSON responses and turn thrown errors into error responses",
   "author": "Yatendra Kushwaha <https://github.com/yatendra121>",
   "version": "0.8.19",
   "license": "MIT",
@@ -14,7 +14,8 @@
     "express response",
     "errors handler",
     "validation handler",
-    "zod errors handler"
+    "standard schema",
+    "zod"
   ],
   "repository": {
     "type": "git",
@@ -23,33 +24,45 @@
   },
   "main": "./dist/response.cjs",
   "module": "./dist/response.mjs",
-  "types": "./dist/index.d.ts",
+  "types": "./dist/types/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "require": "./dist/response.cjs",
-      "import": "./dist/response.mjs"
-    }
+      "import": {
+        "types": "./dist/types/index.d.mts",
+        "default": "./dist/response.mjs"
+      },
+      "require": {
+        "types": "./dist/types/index.d.ts",
+        "default": "./dist/response.cjs"
+      }
+    },
+    "./package.json": "./package.json"
   },
-  "unpkg": "./dist/response.iife.js",
-  "jsdelivr": "./dist/response.iife.js",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=18"
+  },
   "scripts": {
-    "dev": "vite --host",
-    "build": "tsc -p tsconfig.lib.json --noEmit && vite build && dts-bundle-generator --config ./dts-bundle-generator.config.ts",
+    "build": "tsc -p tsconfig.lib.json --noEmit && vite build && tsc -p tsconfig.dts.json && node ../../tools/scripts/esm-declarations.mjs dist/types",
     "test": "vitest",
+    "test:package": "nx test-package response",
+    "bench": "vitest bench --run",
     "test:coverage": "vitest run --coverage",
     "lint:scripts": "eslint . --ext .ts",
     "format:scripts": "prettier . --write",
     "format": "npm run format:scripts"
   },
   "peerDependencies": {
-    "express": "4.x || 5.x",
-    "@qnx/errors": ">=0.8.8",
-    "zod": "4.x"
+    "@qnx/errors": "^1.0.0-0",
+    "@types/express": "^4.17.0 || ^5.0.0",
+    "express": "4.x || 5.x"
   },
   "peerDependenciesMeta": {
-    "zod": {
+    "@types/express": {
       "optional": true
     }
+  },
+  "devDependencies": {
+    "express4": "npm:express@^4.21.2"
   }
 }
