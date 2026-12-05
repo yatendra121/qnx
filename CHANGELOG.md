@@ -1,3 +1,13 @@
+## 1.0.0-beta.0 (2026-12-05)
+
+### ⚠️  Breaking Changes
+
+- 1.0.0 beta: redesigned @qnx/response and @qnx/errors (typed request validation with Standard Schema, built-in error classes, mapError and onServerError, errorCode on every error response), new @qnx/pino logger, simplified @qnx/client typed response getters. Breaking changes: see the upgrade tables in each package README. ([b8a4667](https://github.com/yatendra121/qnx/commit/b8a4667))
+
+### ❤️ Thank You
+
+- yatendra121
+
 ## 0.8.19 (2026-11-29)
 
 ### 🩹 Fixes
