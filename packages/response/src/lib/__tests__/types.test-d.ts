@@ -1,4 +1,4 @@
-import type { ErrorRequestHandler, Request, RequestHandler, Response } from 'express'
+import type { ErrorRequestHandler, NextFunction, Request, RequestHandler, Response } from 'express'
 import { describe, expectTypeOf, it } from 'vitest'
 import { ApiError, ConflictError } from '@qnx/errors'
 import { z } from 'zod'
@@ -7,6 +7,7 @@ import {
     ApiResponse,
     apiErrorHandler,
     asyncValidatorHandler,
+    createHandler,
     errorApiResponse,
     initializeApiResponse,
     notFoundHandler,
@@ -18,6 +19,8 @@ import type {
     ApiSuccessBody,
     StandardSchemaV1,
     AsyncHandler,
+    ContextExecuteFun,
+    ContextHandler,
     ErrorMapper,
     RequestSchemas,
     ResponseOptions,
@@ -204,5 +207,113 @@ describe('public types', () => {
             expectTypeOf(body.data).toEqualTypeOf<{ id: number } | undefined>()
             expectTypeOf(body.error).toEqualTypeOf<undefined>()
         }
+    })
+})
+
+describe('createHandler types', () => {
+    interface Auth {
+        userId: string
+        role: 'admin' | 'staff'
+    }
+    const getAuth = (req: Request): Auth => ({ userId: String(req.headers.id), role: 'admin' })
+    const params = z.object({ id: z.coerce.number() })
+
+    it("infers ctx from the context function's return type", () => {
+        expectTypeOf(createHandler({ context: (req) => getAuth(req) })).toEqualTypeOf<
+            ContextHandler<Auth>
+        >()
+        expectTypeOf(createHandler({ context: getAuth })).toEqualTypeOf<ContextHandler<Auth>>()
+        expectTypeOf(createHandler({ context: async (req) => getAuth(req) })).toEqualTypeOf<
+            ContextHandler<Auth>
+        >()
+        // Sometimes cached, sometimes loaded.
+        const maybeAsync = (req: Request): Auth | Promise<Auth> => getAuth(req)
+        expectTypeOf(createHandler({ context: maybeAsync })).toEqualTypeOf<ContextHandler<Auth>>()
+        // Optional authentication: the function has to check.
+        createHandler({ context: (req) => (req.headers.id ? getAuth(req) : null) })((_req, ctx) => {
+            expectTypeOf(ctx).toEqualTypeOf<Auth | null>()
+            // @ts-expect-error ctx may be null
+            return ctx.userId
+        })
+        // An inline object, without a named type.
+        createHandler({ context: () => ({ requestId: 'x', startedAt: new Date() }) })(
+            (_req, ctx) => {
+                expectTypeOf(ctx).toEqualTypeOf<{ requestId: string; startedAt: Date }>()
+            }
+        )
+    })
+
+    it("gives context Express's request, or the type it declares", () => {
+        createHandler({
+            context: (req) => {
+                expectTypeOf(req).toEqualTypeOf<Request>()
+            }
+        })
+        type AuthRequest = Request & { auth: Auth }
+        expectTypeOf(createHandler({ context: (req: AuthRequest) => req.auth })).toEqualTypeOf<
+            ContextHandler<Auth>
+        >()
+        // A helper that needs only part of the request.
+        const fromPart = (req: Pick<Request, 'headers'>) => ({ host: req.headers.host })
+        expectTypeOf(createHandler({ context: fromPart })).toEqualTypeOf<
+            ContextHandler<{ host: string | undefined }>
+        >()
+    })
+
+    it('types every argument in both forms', () => {
+        const authHandler = createHandler({ context: getAuth })
+
+        const plain = authHandler((req, ctx, res, next) => {
+            expectTypeOf(req).toEqualTypeOf<Request>()
+            expectTypeOf(ctx).toEqualTypeOf<Auth>()
+            expectTypeOf(res).toEqualTypeOf<Response>()
+            expectTypeOf(next).toEqualTypeOf<NextFunction>()
+        })
+        const validated = authHandler(
+            { params, body: z.object({ name: z.string() }) },
+            async (req, ctx, res, next) => {
+                expectTypeOf(req.params).toEqualTypeOf<{ id: number }>()
+                expectTypeOf(req.body).toEqualTypeOf<{ name: string }>()
+                expectTypeOf(req.query).toEqualTypeOf<Request['query']>()
+                expectTypeOf(ctx).toEqualTypeOf<Auth>()
+                expectTypeOf(res).toEqualTypeOf<Response>()
+                expectTypeOf(next).toEqualTypeOf<NextFunction>()
+            }
+        )
+        expectTypeOf(plain).toEqualTypeOf<AsyncHandler>()
+        expectTypeOf(validated).toEqualTypeOf<AsyncHandler>()
+        expectTypeOf(plain).toExtend<RequestHandler>()
+    })
+
+    it('accepts a function written elsewhere', () => {
+        const authHandler = createHandler({ context: getAuth })
+        const show: ContextExecuteFun<ValidatedRequest<{ params: typeof params }>, Auth> = (
+            req,
+            ctx
+        ) => [req.params.id, ctx.userId]
+        authHandler({ params }, show)
+
+        type TenantRequest = Request & { tenant: string }
+        authHandler((req: TenantRequest, ctx) => [req.tenant, ctx.role])
+    })
+
+    it('rejects mistakes', () => {
+        const authHandler = createHandler({ context: getAuth })
+        // @ts-expect-error context is required
+        createHandler({})
+        // @ts-expect-error context is a function, not a value
+        createHandler({ context: { userId: '1' } })
+        // @ts-expect-error the second argument is ctx, not res
+        authHandler((_req, res) => res.json({}))
+        // @ts-expect-error not in the context
+        authHandler((_req, ctx) => ctx.email)
+        // @ts-expect-error ctx isn't a Response
+        authHandler((_req: Request, res: Response) => res.end())
+        // @ts-expect-error a function is needed next to the schemas
+        authHandler({ params })
+        // @ts-expect-error only body, query and params are validated
+        authHandler({ headers: params }, () => 1)
+        // @ts-expect-error not in the schema
+        authHandler({ params }, (req) => req.params.slug)
     })
 })

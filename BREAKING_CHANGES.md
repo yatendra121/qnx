@@ -196,6 +196,24 @@ app.use(apiErrorHandler)
 }
 ```
 
+**A context for handlers.** `createHandler({ context })` returns a version of `asyncValidatorHandler` whose functions receive what `context` returns, such as the signed-in user, as their second argument: `(req, ctx, res, next)`. `context` runs before validation, and what it throws is sent like any other error. `asyncValidatorHandler` itself is unchanged.
+
+```ts
+import { UnauthenticatedUserError } from '@qnx/errors'
+import { createHandler } from '@qnx/response'
+
+export const authHandler = createHandler({
+    context: (req) => {
+        const userId = req.get('x-user-id')
+        if (!userId) throw new UnauthenticatedUserError()
+        return { userId }
+    }
+})
+
+// ctx is { userId: string }
+export const profile = authHandler((req, ctx) => ({ id: ctx.userId }))
+```
+
 **Response options.** `setResponseOptions` replaces `setCallback`:
 
 | Option | What it does |

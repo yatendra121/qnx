@@ -10,8 +10,13 @@ import type expressModule from 'express'
  * version. Each route covers one documented behaviour.
  */
 function buildApp(express: typeof expressModule, { response, errors }: Packages) {
-    const { asyncValidatorHandler, initializeApiResponse, notFoundHandler, apiErrorHandler } =
-        response
+    const {
+        asyncValidatorHandler,
+        createHandler,
+        initializeApiResponse,
+        notFoundHandler,
+        apiErrorHandler
+    } = response
     const { NotFoundError, ConflictError, ApiError, UnauthenticatedUserError } = errors
     const users = new Map([['1', { id: '1', email: 'ada@example.com' }]])
 
@@ -113,6 +118,28 @@ function buildApp(express: typeof expressModule, { response, errors }: Packages)
     )
     account.get('/me', (_req, res) => void res.json({ user: res.locals.user }))
     app.use('/account', account)
+
+    const authHandler = createHandler({
+        context: async (req) => {
+            const user = req.get('x-user')
+            if (!user) throw new UnauthenticatedUserError()
+            return { user }
+        }
+    })
+    app.get(
+        '/profile',
+        authHandler((_req, ctx) => ctx)
+    )
+    app.put(
+        '/orders/:id',
+        authHandler(
+            {
+                params: z.object({ id: z.coerce.number() }),
+                body: z.object({ note: z.string() })
+            },
+            (req, ctx) => ({ id: req.params.id, note: req.body.note, by: ctx.user })
+        )
+    )
 
     app.use(notFoundHandler)
     app.use(apiErrorHandler)
@@ -218,6 +245,22 @@ describe.each(matrix)('%s', (name, load, express) => {
         expect(res.body).toEqual({ user: 'ada' })
 
         const denied = await request(app).get('/account/me')
+        expect(denied.status).toBe(401)
+        expect(denied.body.errorCode).toBe('unauthenticated')
+    })
+
+    it('passes the context from createHandler, and sends its 401 before validating', async () => {
+        const profile = await request(app).get('/profile').set('x-user', 'ada')
+        expect(profile.status).toBe(200)
+        expect(profile.body).toEqual({ data: { user: 'ada' } })
+
+        const order = request(app).put('/orders/7').set('x-user', 'ada')
+        expect((await order.send({ note: 'Glass' })).body).toEqual({
+            data: { id: 7, note: 'Glass', by: 'ada' }
+        })
+        expect((await request(app).put('/orders/nope').set('x-user', 'ada')).status).toBe(400)
+
+        const denied = await request(app).put('/orders/nope')
         expect(denied.status).toBe(401)
         expect(denied.body.errorCode).toBe('unauthenticated')
     })

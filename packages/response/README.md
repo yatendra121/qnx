@@ -42,6 +42,7 @@ router.get('/users/:id', asyncValidatorHandler({ params: userParams }, async (re
   - [Log unexpected errors](#log-unexpected-errors)
   - [Show unexpected errors while developing](#show-unexpected-errors-while-developing)
   - [Middleware](#middleware)
+  - [Share a context between handlers](#share-a-context-between-handlers)
   - [Typed requests](#typed-requests)
   - [Read responses on the client](#read-responses-on-the-client)
 - [How it works](#-how-it-works)
@@ -565,6 +566,48 @@ router.delete('/users/:id', requireAuth, asyncValidatorHandler({ params: userPar
 
 Call `next()` before the function returns. Once it's called, nothing more is sent: the next handler owns the response. Calling `next()` works in `use()` middleware too.
 
+### Share a context between handlers
+
+When many handlers start with the same step, such as `const auth = getAuth(req)`, move it into a handler of your own with `createHandler`. Its `context` function runs first, and your function receives what it returns as `ctx`, the second argument:
+
+```ts
+// src/handlers.ts
+import { UnauthenticatedUserError } from '@qnx/errors'
+import { createHandler } from '@qnx/response'
+
+export const authHandler = createHandler({
+  context: async (req) => {
+    const auth = await verifyToken(req.get('authorization'))
+    if (!auth) throw new UnauthenticatedUserError() // 401
+    return auth
+  }
+})
+```
+
+Use it like `asyncValidatorHandler`, with or without schemas:
+
+```ts
+router.get('/me', authHandler((req, ctx) => users.findById(ctx.userId)))
+
+router.get('/orders/:id', authHandler({ params: orderParams }, (req, ctx) => {
+  return orders.find(ctx, req.params.id)
+}))
+```
+
+- Your function receives `(req, ctx, res, next)`. `ctx` has the type `context` returns, without a type parameter, whether `context` is async or not.
+- `context` runs before validation, so a request that isn't signed in gets a `401`, not a list of field errors. It sees the request as it arrived: `req.body`, `req.query` and `req.params` aren't validated yet.
+- An error it throws is sent like one your function throws, including [`mapError`](#map-database-and-other-library-errors) and [`onServerError`](#log-unexpected-errors). Validation and your function don't run.
+- It runs once for each handler that handles the request. If a request goes through two handlers from `createHandler`, such as a middleware and a route, it runs for each of them.
+- Everything else, such as [return values](#what-the-handler-does-with-your-return-value) and [middleware](#middleware), works as in `asyncValidatorHandler`.
+
+Create one for each kind of context. They don't share anything:
+
+```ts
+export const webhookHandler = createHandler({ context: (req) => verifySignature(req) })
+```
+
+If `context` is missing or isn't a function, `createHandler` throws a `TypeError` when the app starts.
+
 ### Typed requests
 
 With [schemas](#validate-the-request), `req.body`, `req.query` and `req.params` are typed for you.
@@ -863,6 +906,19 @@ asyncValidatorHandler({ body, query, params }, async (req) => {
 ```
 
 Each schema is optional. A key other than `body`, `query` and `params`, or a value that isn't a Standard Schema (such as zod before 3.24), throws a `TypeError` when the route is registered, instead of skipping validation or failing on every request. See [Validate the request](#validate-the-request), [what the handler does with your return value](#what-the-handler-does-with-your-return-value) and [how thrown errors become responses](#how-thrown-errors-become-responses).
+
+### `createHandler({ context })`
+
+Returns a handler that works like `asyncValidatorHandler`, with the request's context as the second argument. See [Share a context between handlers](#share-a-context-between-handlers).
+
+```ts
+const authHandler = createHandler({ context: (req) => getAuth(req) })
+
+authHandler((req, ctx, res, next) => ...)
+authHandler({ body, query, params }, (req, ctx, res, next) => ...)
+```
+
+The order is `context`, validation, then your function. The types are exported too: `ContextHandler<Context>` is what `createHandler` returns, and `ContextExecuteFun<Req, Context>` is the function you pass to it.
 
 ### `setResponseOptions({ exposeServerError, onServerError, mapError, serverErrorMessage })`
 

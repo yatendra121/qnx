@@ -42,6 +42,9 @@ export const packages: PackageInfo[] = [
             fn('asyncValidatorHandler',
                 "asyncValidatorHandler(func: ExecuteFun<T>): AsyncHandler, or asyncValidatorHandler({ body?, query?, params? }, func: ExecuteFun<ValidatedRequest<S, T>>): AsyncHandler. With schemas, the request is validated first (400 with every field error) and req.body, req.query and req.params have the schemas' output types"
             ),
+            fn('createHandler',
+                "createHandler({ context: (req) => Context | Promise<Context> }): ContextHandler<Context>. Returns a version of asyncValidatorHandler, called with or without schemas, whose functions receive (req, ctx, res, next). context runs before validation, once each time a handler runs, and an error it throws is sent like one the function throws"
+            ),
             cls('ApiResponse', 'class ApiResponse<T = unknown>. Build with setData, setMessage, setStatusCode and the other setters, then send(res)'),
             fn('initializeApiResponse', 'initializeApiResponse<T>(): ApiResponse<T>'),
             fn('setResponseOptions',
@@ -55,6 +58,8 @@ export const packages: PackageInfo[] = [
             type('ValidatedRequest', 'ValidatedRequest<Schemas, Req = Request>: Req with body, query and params replaced by the output types of their schemas'),
             type('StandardSchemaV1', 'StandardSchemaV1: the Standard Schema interface (standardschema.dev), implemented by zod 4, zod/mini, valibot and ArkType'),
             type('ExecuteFun', 'ExecuteFun<T> = (req: T, res: Response, next: NextFunction) => unknown'),
+            type('ContextHandler', 'ContextHandler<Context>: what createHandler returns. Called as handler(func) or handler({ body?, query?, params? }, func)'),
+            type('ContextExecuteFun', 'ContextExecuteFun<T, Context> = (req: T, ctx: Context, res: Response, next: NextFunction) => unknown'),
             type('ApiSuccessBody', 'ApiSuccessBody<T> = { data?: T; message?: string; [key: string]: unknown }. The body below status 400; it never has errorCode'
             ),
             type(

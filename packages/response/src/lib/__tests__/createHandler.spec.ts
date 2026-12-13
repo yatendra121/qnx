@@ -1,0 +1,467 @@
+import express from 'express'
+import type { NextFunction, Request, RequestHandler, Response } from 'express'
+import request from 'supertest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
+import {
+    ConflictError,
+    ForbiddenError,
+    NotFoundError,
+    ServerError,
+    UnauthenticatedUserError
+} from '@qnx/errors'
+import {
+    apiErrorHandler,
+    asyncValidatorHandler,
+    createHandler,
+    initializeApiResponse,
+    setResponseOptions
+} from '@qnx/response'
+import type { ContextExecuteFun, RequestSchemas } from '@qnx/response'
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+function jsonApp() {
+    const app = express()
+    app.use(express.json())
+    return app
+}
+
+interface Auth {
+    userId: string
+}
+
+const getAuth = (req: Request): Auth => {
+    const userId = req.get('x-user')
+    if (!userId) throw new UnauthenticatedUserError()
+    return { userId }
+}
+
+const unauthenticated = {
+    message: 'Unauthenticated',
+    error: 'Unauthenticated',
+    errorCode: 'unauthenticated'
+}
+
+const idParams = z.object({ id: z.coerce.number().int() })
+
+afterEach(() => setResponseOptions({ onServerError: null, mapError: null }))
+
+describe('createHandler context', () => {
+    const contexts: Array<[string, (req: Request) => Auth | PromiseLike<Auth>]> = [
+        ['sync', getAuth],
+        [
+            'async',
+            async (req) => {
+                await tick()
+                return getAuth(req)
+            }
+        ],
+        // Not a Promise instance, as some query builders return.
+        [
+            'thenable',
+            (req) => ({
+                then: (onValue, onError) => Promise.resolve(getAuth(req)).then(onValue, onError)
+            })
+        ]
+    ]
+
+    it.each(contexts)('passes what a %s function returns to both forms', async (_, context) => {
+        const authHandler = createHandler({ context })
+        const app = jsonApp()
+        app.get(
+            '/me',
+            authHandler((_req, ctx) => ctx)
+        )
+        app.get(
+            '/orders/:id',
+            authHandler({ params: idParams }, (req, ctx) => ({ ...ctx, id: req.params.id }))
+        )
+
+        const me = await request(app).get('/me').set('x-user', 'ada')
+        expect(me.status).toBe(200)
+        expect(me.body).toEqual({ data: { userId: 'ada' } })
+
+        const order = await request(app).get('/orders/7').set('x-user', 'ada')
+        expect(order.status).toBe(200)
+        expect(order.body).toEqual({ data: { userId: 'ada', id: 7 } })
+    })
+
+    it.each([undefined, null, 0, ''])('passes a context of %j as it is', async (value) => {
+        const func = vi.fn<ContextExecuteFun<Request, unknown>>(() => 'ok')
+        const app = jsonApp()
+        app.get('/', createHandler({ context: () => value })(func))
+
+        expect((await request(app).get('/')).body).toEqual({ data: 'ok' })
+        expect(func.mock.calls[0][1]).toBe(value)
+    })
+
+    it('calls the function with (req, ctx, res, next)', async () => {
+        const ctx = { userId: 'ada' }
+        const func = vi.fn<ContextExecuteFun<unknown, Auth>>(() => 'ok')
+        const authHandler = createHandler({ context: () => ctx })
+        const seen: Array<[Request, Response]> = []
+        const app = jsonApp()
+        app.use((req, res, next) => {
+            seen.push([req, res])
+            next()
+        })
+        app.get('/plain', authHandler(func))
+        app.get('/schemas/:id', authHandler({ params: idParams }, func))
+
+        await request(app).get('/plain')
+        await request(app).get('/schemas/1')
+
+        expect(func).toHaveBeenCalledTimes(2)
+        for (const [index, args] of func.mock.calls.entries()) {
+            expect(args).toHaveLength(4)
+            expect(args[0]).toBe(seen[index][0])
+            expect(args[1]).toBe(ctx)
+            expect(args[2]).toBe(seen[index][1])
+            expect(args[3]).toBeTypeOf('function')
+        }
+    })
+
+    it('runs context once per request, with the request only', async () => {
+        const context = vi.fn((req: Request) => getAuth(req))
+        const authHandler = createHandler({ context })
+        const app = jsonApp()
+        app.get(
+            '/orders/:id',
+            authHandler({ params: idParams }, (_req, ctx) => [ctx.userId, ctx.userId])
+        )
+        // Not when the handler is created: there is no request yet.
+        expect(context).not.toHaveBeenCalled()
+
+        await request(app).get('/orders/1').set('x-user', 'ada')
+        expect(context).toHaveBeenCalledTimes(1)
+        expect(context.mock.calls[0]).toHaveLength(1)
+
+        await request(app).get('/orders/1').set('x-user', 'grace')
+        expect(context).toHaveBeenCalledTimes(2)
+    })
+
+    it('runs context, then validation, then the function', async () => {
+        const order: string[] = []
+        const handler = createHandler({
+            context: async (req) => {
+                await tick()
+                // Still the raw request: the schema hasn't turned the id into a number.
+                order.push(`context ${typeof req.params.id}`)
+            }
+        })
+        const params = idParams.refine(() => order.push('validation') > 0)
+        const app = jsonApp()
+        app.get(
+            '/:id',
+            handler({ params }, (req) => void order.push(`function ${typeof req.params.id}`))
+        )
+
+        await request(app).get('/1')
+
+        expect(order).toEqual(['context string', 'validation', 'function number'])
+    })
+
+    it("keeps concurrent requests' contexts apart", async () => {
+        const authHandler = createHandler({
+            context: async (req) => {
+                const auth = getAuth(req)
+                // The first request finishes last.
+                await new Promise((resolve) => setTimeout(resolve, auth.userId === 'a' ? 30 : 0))
+                return auth
+            }
+        })
+        const app = jsonApp()
+        app.get(
+            '/',
+            authHandler(async (req, ctx) => {
+                await tick()
+                return [req.get('x-user'), ctx.userId]
+            })
+        )
+
+        const responses = await Promise.all(
+            ['a', 'b', 'c'].map((user) => request(app).get('/').set('x-user', user))
+        )
+
+        expect(responses.map(({ body }) => body.data)).toEqual([
+            ['a', 'a'],
+            ['b', 'b'],
+            ['c', 'c']
+        ])
+    })
+})
+
+describe('createHandler when context throws', () => {
+    const contexts: Array<[string, (error: unknown) => (req: Request) => unknown]> = [
+        [
+            'throws',
+            (error) => () => {
+                throw error
+            }
+        ],
+        ['rejects', (error) => () => Promise.reject(error)]
+    ]
+
+    it.each(contexts)(
+        'sends 401 when it %s, without validating or running the function',
+        async (_, failing) => {
+            const validate = vi.fn(() => true)
+            const func = vi.fn()
+            const handler = createHandler({ context: failing(new UnauthenticatedUserError()) })
+            const app = jsonApp()
+            app.post('/plain', handler(func))
+            app.post('/schemas', handler({ body: z.any().refine(validate) }, func))
+
+            for (const path of ['/plain', '/schemas']) {
+                const response = await request(app).post(path).send({})
+                expect(response.status, path).toBe(401)
+                expect(response.body, path).toEqual(unauthenticated)
+            }
+            expect(validate).not.toHaveBeenCalled()
+            expect(func).not.toHaveBeenCalled()
+        }
+    )
+
+    it('prefers the authentication error to validation errors', async () => {
+        const app = jsonApp()
+        app.get(
+            '/orders/:id',
+            createHandler({ context: getAuth })({ params: idParams }, (req) => req.params.id)
+        )
+
+        expect((await request(app).get('/orders/nope')).body).toEqual(unauthenticated)
+
+        const signedIn = await request(app).get('/orders/nope').set('x-user', 'ada')
+        expect(signedIn.status).toBe(400)
+        expect(signedIn.body.errorCode).toBe('validation_failed')
+        expect(Object.keys(signedIn.body.errors)).toEqual(['id'])
+    })
+
+    it.each(contexts)('passes an error to mapError when it %s', async (_, failing) => {
+        const error = new Error('session store is busy')
+        const mapError = vi.fn(() => new ConflictError('Sign in again.'))
+        const onServerError = vi.fn()
+        setResponseOptions({ mapError, onServerError })
+        const app = jsonApp()
+        app.get('/', createHandler({ context: failing(error) })(vi.fn()))
+
+        const response = await request(app).get('/')
+        await tick()
+
+        expect(response.status).toBe(409)
+        expect(response.body.message).toBe('Sign in again.')
+        expect(mapError).toHaveBeenCalledExactlyOnceWith(error, expect.anything())
+        expect(onServerError).not.toHaveBeenCalled()
+    })
+
+    it.each(contexts)(
+        'sends a generic 500 and calls onServerError when it %s an unexpected error',
+        async (_, failing) => {
+            const error = new Error('redis://secret@10.0.0.5 refused')
+            const onServerError = vi.fn()
+            setResponseOptions({ onServerError })
+            const app = jsonApp()
+            app.get('/', createHandler({ context: failing(error) })(vi.fn()))
+
+            const response = await request(app).get('/')
+            await tick()
+
+            expect(response.status).toBe(500)
+            expect(response.body.errorCode).toBe('server_error')
+            expect(response.text).not.toContain('secret')
+            expect(onServerError).toHaveBeenCalledTimes(1)
+            expect(onServerError.mock.calls[0][0]).toBe(error)
+            expect(onServerError.mock.calls[0][1].originalUrl).toBe('/')
+        }
+    )
+})
+
+describe('handlers created separately', () => {
+    it('each use their own context', async () => {
+        const getWebhook = vi.fn((req: Request) => {
+            if (req.get('x-signature') !== 'valid') throw new ForbiddenError('Bad signature.')
+            return { event: 'paid' }
+        })
+        const auth = vi.fn(getAuth)
+        const authHandler = createHandler({ context: auth })
+        const webhookHandler = createHandler({ context: getWebhook })
+        const app = jsonApp()
+        app.get(
+            '/me',
+            authHandler((_req, ctx) => ctx)
+        )
+        app.post(
+            '/webhook',
+            webhookHandler((_req, ctx) => ctx)
+        )
+
+        expect((await request(app).get('/me').set('x-user', 'ada')).body.data).toEqual({
+            userId: 'ada'
+        })
+        expect(getWebhook).not.toHaveBeenCalled()
+
+        const webhook = await request(app).post('/webhook').set('x-signature', 'valid')
+        expect(webhook.body.data).toEqual({ event: 'paid' })
+        expect(auth).toHaveBeenCalledTimes(1)
+
+        // Each fails with its own error, and the other still works.
+        expect((await request(app).post('/webhook')).status).toBe(403)
+        expect((await request(app).get('/me')).status).toBe(401)
+    })
+})
+
+describe('createHandler mistakes fail at startup', () => {
+    it.each([
+        ['no options', undefined],
+        ['null', null],
+        ['no context', {}],
+        ['a context that is a value', { context: { userId: 'ada' } }],
+        ['a context that is null', { context: null }],
+        ['the function itself', getAuth]
+    ])('for %s', (_label, options) => {
+        expect(() => createHandler(options as never)).toThrow(
+            new TypeError(
+                'createHandler needs a context function, such as { context: (req) => getAuth(req) }.'
+            )
+        )
+    })
+
+    const handler = createHandler({ context: () => 1 })
+
+    it('for a route without a function', () => {
+        const message = 'A handler from createHandler needs a function to run for each request.'
+        expect(() => handler(undefined as never)).toThrow(new TypeError(message))
+        expect(() => handler({ params: idParams }, undefined as never)).toThrow(
+            new TypeError(message)
+        )
+    })
+
+    it('for invalid schemas', () => {
+        expect(() => handler({ headers: idParams } as never, () => 1)).toThrow(
+            new TypeError(
+                'A handler from createHandler validates only body, query and params, not "headers".'
+            )
+        )
+        expect(() => handler({ body: {} } as never, () => 1)).toThrow(
+            /body schema isn't a Standard Schema/
+        )
+    })
+})
+
+describe('everything else is the same as asyncValidatorHandler', () => {
+    type Func = (req: Request, res: Response, next: NextFunction) => unknown
+    const withContext = createHandler({ context: async () => ({ userId: 'ada' }) })
+    /** The same function and schemas, through each API. */
+    const both = (func: Func, schemas?: RequestSchemas) =>
+        schemas
+            ? [
+                  asyncValidatorHandler(schemas, func as never),
+                  withContext(schemas, (req, _ctx, res, next) => func(req as never, res, next))
+              ]
+            : [
+                  asyncValidatorHandler(func),
+                  withContext((req, _ctx, res, next) => func(req, res, next))
+              ]
+
+    const call = async (register: (app: express.Express) => void, send: object = {}) => {
+        const app = jsonApp()
+        register(app)
+        app.use((_req, res) => void res.status(404).json({ reached: 'next' }))
+        app.use(apiErrorHandler)
+        const { status, body, text, headers } = await request(app)
+            .post('/items/5?page=2')
+            .send(send)
+        return { status, body, text, type: headers['content-type'], custom: headers['x-custom'] }
+    }
+
+    const body = z.object({ name: z.string().min(1), tags: z.array(z.string()).default([]) })
+    const query = z.object({ page: z.coerce.number() })
+
+    const cases: Array<[string, number, Func, { schemas?: RequestSchemas; send?: object }?]> = [
+        ['returns data', 200, () => ({ ok: true })],
+        ['returns null', 200, () => null],
+        ['returns a promise of data', 200, async () => [1, 2]],
+        [
+            'returns an ApiResponse',
+            201,
+            () => initializeApiResponse().setData(1).setStatusCode(201)
+        ],
+        ['returns nothing', 204, () => undefined],
+        ['responds with res and returns it', 202, (_req, res) => res.status(202).send('raw')],
+        ['responds with res and returns nothing', 200, (_req, res) => void res.json({ raw: 1 })],
+        ['sets a header', 200, (_req, res) => void res.set('x-custom', 'yes').json({})],
+        ['calls next()', 404, (_req, _res, next) => next()],
+        ['calls next() and returns a value', 404, (_req, _res, next) => (next(), 'ignored')],
+        ['calls next(error)', 403, (_req, _res, next) => next(new ForbiddenError())],
+        ['throws an ApiError', 404, () => Promise.reject(new NotFoundError('No item.'))],
+        ['throws a ZodError', 400, () => z.object({ a: z.string() }).parse({})],
+        ['throws an unexpected error', 500, () => Promise.reject(new Error('secret'))],
+        ['throws a ServerError', 500, () => Promise.reject(new ServerError('Down.'))],
+        [
+            'gets a valid request',
+            200,
+            (req) => ({ body: req.body, query: req.query, params: req.params }),
+            { schemas: { body, query, params: idParams }, send: { name: 'x' } }
+        ],
+        [
+            'gets an invalid request',
+            400,
+            () => 'never',
+            { schemas: { body, query: z.object({ page: z.literal('1') }) }, send: { name: '' } }
+        ],
+        ['returns nothing, with schemas', 204, () => undefined, { schemas: { query } }]
+    ]
+
+    it.each(cases)('when it %s: %i', async (_label, status, func, options) => {
+        const { schemas, send } = options ?? {}
+        setResponseOptions({ onServerError: () => undefined })
+        const [plain, contextual] = await Promise.all(
+            both(func, schemas).map((handler) =>
+                call((app) => app.post('/items/:id', handler), send)
+            )
+        )
+        expect(plain.status).toBe(status)
+        expect(contextual).toEqual(plain)
+    })
+
+    it.each<[string, number, Func]>([
+        ['returns nothing', 404, () => undefined],
+        ['returns a value', 200, () => ({ down: true })],
+        ['responds without a return', 200, (_req, res) => void res.json({ early: true })],
+        ['throws', 403, () => Promise.reject(new ForbiddenError())]
+    ])('as middleware mounted with use(), when it %s: %i', async (_label, status, func) => {
+        const [plain, contextual] = await Promise.all(
+            both(func).map((handler) => call((app) => app.use(handler)))
+        )
+        expect(plain.status).toBe(status)
+        expect(contextual).toEqual(plain)
+    })
+
+    it('reports an error thrown after next() instead of sending it', async () => {
+        const onServerError = vi.fn()
+        setResponseOptions({ onServerError })
+        const error = new Error('late')
+        const app = jsonApp()
+        app.get(
+            '/',
+            withContext(async (_req, _ctx, _res, next) => {
+                next()
+                throw error
+            }) satisfies RequestHandler,
+            (_req, res) => void res.json({ reached: true })
+        )
+
+        expect((await request(app).get('/')).body).toEqual({ reached: true })
+        await tick()
+        expect(onServerError).toHaveBeenCalledExactlyOnceWith(error, expect.anything())
+    })
+})
+
+describe('asyncValidatorHandler without schemas', () => {
+    it('still calls the function in the same tick as Express', () => {
+        const func = vi.fn()
+        void asyncValidatorHandler(func)({} as Request, { status: vi.fn() } as never, vi.fn())
+        expect(func).toHaveBeenCalledTimes(1)
+    })
+})

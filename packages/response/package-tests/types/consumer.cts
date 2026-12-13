@@ -11,6 +11,11 @@ app.get(
     throw new errors.ForbiddenError()
   })
 )
+export const authHandler = response.createHandler({ context: (req) => ({ host: req.hostname }) })
+app.get(
+  '/host',
+  authHandler((_req, ctx) => expectTypeOf(ctx).toEqualTypeOf<{ host: string }>())
+)
 app.use(response.apiErrorHandler)
 expectTypeOf(new errors.TooManyRequestsError().status).toEqualTypeOf<429>()
 expectTypeOf(response.initializeApiResponse<string>().setData('x')).toEqualTypeOf<

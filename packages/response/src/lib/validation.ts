@@ -75,13 +75,13 @@ function isStandardSchema(value: unknown): value is StandardSchemaV1 {
  * Checks the schemas when the route is registered, so a mistake fails at startup instead of on
  * every request: a key other than `body`, `query` and `params` (which would skip validation
  * silently), or a value that isn't a Standard Schema, such as a zod version before 3.24.
+ *
+ * @param caller - Who received the schemas, for the error message.
  */
-export function assertRequestSchemas(schemas: RequestSchemas) {
+export function assertRequestSchemas(caller: string, schemas: RequestSchemas) {
     for (const [part, schema] of Object.entries(schemas)) {
         if (!isRequestPart(part)) {
-            throw new TypeError(
-                `asyncValidatorHandler validates only body, query and params, not "${part}".`
-            )
+            throw new TypeError(`${caller} validates only body, query and params, not "${part}".`)
         }
         if (schema !== undefined && !isStandardSchema(schema)) {
             throw new TypeError(

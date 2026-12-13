@@ -14,6 +14,26 @@ export type ExecuteFun<T> = (req: T, res: ExResponse, next: NextFunction) => unk
 export type AsyncHandler = (req: ExRequest, res: ExResponse, next: NextFunction) => Promise<void>
 
 /**
+ * The function a handler from `createHandler` runs for each request. Like `ExecuteFun`, with the
+ * request's context as the second argument.
+ */
+export type ContextExecuteFun<T, Context> = (
+    req: T,
+    ctx: Context,
+    res: ExResponse,
+    next: NextFunction
+) => unknown
+
+/** What `createHandler` returns. Call it like `asyncValidatorHandler`, with or without schemas. */
+export interface ContextHandler<Context> {
+    <T extends ExRequest = ExRequest>(func: ContextExecuteFun<T, Context>): AsyncHandler
+    <S extends RequestSchemas, T extends ExRequest = ExRequest>(
+        schemas: S,
+        func: ContextExecuteFun<ValidatedRequest<S, T>, Context>
+    ): AsyncHandler
+}
+
+/**
  * Turns an async function into an Express handler. What it returns is sent as the response, and
  * anything it throws becomes an error response, so no try/catch is needed.
  *
@@ -60,16 +80,99 @@ export function asyncValidatorHandler(
     schemasOrFunc: RequestSchemas | ExecuteFun<ExRequest>,
     maybeFunc?: ExecuteFun<ExRequest>
 ): AsyncHandler {
+    const { schemas, func } = readArguments('asyncValidatorHandler', schemasOrFunc, maybeFunc)
+    if (!schemas) return toAsyncHandler(func)
+    return toAsyncHandler(async (req, res, next) => {
+        await validateRequest(req, schemas)
+        return func(req, res, next)
+    })
+}
+
+/**
+ * Creates a version of `asyncValidatorHandler` whose functions also receive a context, such as
+ * the signed-in user, as their second argument. Define it once and use it for every route that
+ * needs that context:
+ *
+ * ```ts
+ * export const authHandler = createHandler({ context: (req) => getAuth(req) })
+ *
+ * router.get('/me', authHandler((req, ctx) => users.find(ctx.userId)))
+ * router.get('/orders/:id', authHandler({ params: idParams }, (req, ctx) => {
+ *     return orders.find(ctx, req.params.id)
+ * }))
+ * ```
+ *
+ * `context` runs once each time a handler runs, before validation, so `req.body`, `req.query`
+ * and `req.params` aren't validated yet. It can be async, and `ctx` has the type it returns. What
+ * it throws becomes the response, as in the function itself: for an `UnauthenticatedUserError`, a
+ * 401 without validating the request or running your function.
+ *
+ * @param options - `context` creates the context from the request.
+ */
+export function createHandler<R, Req extends ExRequest = ExRequest>(options: {
+    context: (req: Req) => R
+}): ContextHandler<Awaited<R>>
+export function createHandler<R>(options: {
+    context: (req: ExRequest) => R
+}): ContextHandler<Awaited<R>> {
+    // JavaScript callers get no compile error for a missing options object.
+    if (typeof options?.context !== 'function') {
+        throw new TypeError(
+            'createHandler needs a context function, such as { context: (req) => getAuth(req) }.'
+        )
+    }
+    const { context } = options
+
+    function contextHandler<T extends ExRequest = ExRequest>(
+        func: ContextExecuteFun<T, Awaited<R>>
+    ): AsyncHandler
+    function contextHandler<S extends RequestSchemas, T extends ExRequest = ExRequest>(
+        schemas: S,
+        func: ContextExecuteFun<ValidatedRequest<S, T>, Awaited<R>>
+    ): AsyncHandler
+    function contextHandler(
+        schemasOrFunc: RequestSchemas | ContextExecuteFun<ExRequest, Awaited<R>>,
+        maybeFunc?: ContextExecuteFun<ExRequest, Awaited<R>>
+    ): AsyncHandler {
+        const { schemas, func } = readArguments(
+            'A handler from createHandler',
+            schemasOrFunc,
+            maybeFunc
+        )
+        return toAsyncHandler(async (req, res, next) => {
+            const ctx = await context(req)
+            if (schemas) await validateRequest(req, schemas)
+            return func(req, ctx, res, next)
+        })
+    }
+    return contextHandler
+}
+
+/**
+ * Tells `(func)` and `(schemas, func)` apart, and checks both. A route registered without a
+ * function, or with invalid schemas, fails when the app starts, not on every request.
+ */
+function readArguments<Func extends (...args: never[]) => unknown>(
+    caller: string,
+    schemasOrFunc: RequestSchemas | Func,
+    maybeFunc: Func | undefined
+): { schemas?: RequestSchemas; func: Func } {
     const [schemas, func] =
         typeof schemasOrFunc === 'function'
             ? [undefined, schemasOrFunc]
             : [schemasOrFunc, maybeFunc]
-    // A route registered without a function fails when the app starts, not on every request.
     if (typeof func !== 'function') {
-        throw new TypeError('asyncValidatorHandler needs a function to run for each request.')
+        throw new TypeError(`${caller} needs a function to run for each request.`)
     }
-    if (schemas) assertRequestSchemas(schemas)
+    if (schemas) assertRequestSchemas(caller, schemas)
+    return { schemas, func }
+}
 
+/**
+ * The Express handler that sends what `run` returns, or an error response for what it throws.
+ * `asyncValidatorHandler` and `createHandler` differ only in what they run.
+ */
+function toAsyncHandler(run: ExecuteFun<ExRequest>): AsyncHandler {
     return async (req, res, next) => {
         // The function may call next() itself, e.g. as middleware. Calling it again would run
         // later handlers twice, and a 204 would answer a request that another handler continues.
@@ -81,8 +184,7 @@ export function asyncValidatorHandler(
         }
 
         try {
-            if (schemas) await validateRequest(req, schemas)
-            const result = await func(req, res, onceNext)
+            const result = await run(req, res, onceNext)
             // Express sets req.route only for route handlers, so an `app.use` middleware that
             // returns nothing continues the chain instead of answering 204.
             if (result === undefined && req.route === undefined && !nextCalled) {

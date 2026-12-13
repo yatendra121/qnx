@@ -15,6 +15,7 @@ const publicNames = [
     'ApiResponse',
     'apiErrorHandler',
     'asyncValidatorHandler',
+    'createHandler',
     'errorApiResponse',
     'initializeApiResponse',
     'notFoundHandler',
@@ -139,7 +140,11 @@ describe('an app that loads @qnx/response twice (ESM and CJS)', () => {
         const built = () => cjs.initializeApiResponse().setStatusCode(201).setMessage('Created.')
         expect(built()).toBeInstanceOf(esm.ApiResponse)
 
-        const app = appWith('/', esm.asyncValidatorHandler(async () => built()), esm)
+        const app = appWith(
+            '/',
+            esm.asyncValidatorHandler(async () => built()),
+            esm
+        )
         const res = await request(app).get('/')
 
         expect(res.status).toBe(201)

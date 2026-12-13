@@ -9,6 +9,7 @@ import {
   ApiResponse,
   apiErrorHandler,
   asyncValidatorHandler,
+  createHandler,
   errorApiResponse,
   initializeApiResponse,
   notFoundHandler,
@@ -20,6 +21,8 @@ import type {
   ApiResponseBody,
   ApiSuccessBody,
   AsyncHandler,
+  ContextExecuteFun,
+  ContextHandler,
   ErrorMapper,
   RequestSchemas,
   ResponseOptions,
@@ -61,6 +64,34 @@ app.get(
     throw new NotFoundError()
   })
 )
+
+// createHandler infers ctx, also from an async function.
+interface Auth {
+  userId: string
+}
+export const authHandler = createHandler({
+  context: async (req): Promise<Auth> => ({ userId: req.get('x-user') ?? '' })
+})
+expectTypeOf(authHandler).toEqualTypeOf<ContextHandler<Auth>>()
+app.get(
+  '/me',
+  authHandler((req, ctx, res) => {
+    expectTypeOf(req).toEqualTypeOf<Request>()
+    expectTypeOf(ctx).toEqualTypeOf<Auth>()
+    expectTypeOf(res).toEqualTypeOf<Response>()
+  })
+)
+app.get(
+  '/orders/:id',
+  authHandler({ params: z.object({ id: z.uuid() }) }, (req, ctx) => {
+    expectTypeOf(req.params).toEqualTypeOf<{ id: string }>()
+    expectTypeOf(ctx).toEqualTypeOf<Auth>()
+  })
+)
+const profile: ContextExecuteFun<Request, Auth> = (_req, ctx) => ctx.userId
+app.get('/profile', authHandler(profile))
+// @ts-expect-error context must be a function
+createHandler({ context: 'ada' })
 
 // The builder is typed and chainable.
 const built = ApiResponse.getInstance<number[]>()

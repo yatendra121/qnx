@@ -8,6 +8,8 @@
     "target": "es2022",
     "strict": true,
     "noEmit": true,
+    // As in a project that publishes or references types: every exported type must have a name.
+    "declaration": true,
     "skipLibCheck": false,
     "types": ["node"],
     "ignoreDeprecations": "6.0"

@@ -12,6 +12,7 @@ const patterns = [
     'custom-error',
     'throw-validation',
     'zod-validation',
+    'handler-context',
     'unauthenticated',
     'server-error',
     'resource-route',
@@ -220,6 +221,25 @@ router.get('/users/:id', asyncValidatorHandler({ params: idParams }, async (req)
 // "expected object, received undefined" means req.body is empty: the client sent no
 // Content-Type: application/json header, or express.json() isn't installed.`
     },
+    'handler-context': {
+        description: 'Stop repeating getAuth(req) in every handler. createHandler({ context }) returns a version of asyncValidatorHandler, used with or without schemas, whose functions receive what context returns as the second argument: (req, ctx, res, next). ctx is typed by what context returns, sync or async. The order is context, validation, function: an error context throws, such as UnauthenticatedUserError (401), is sent through the usual error handling without validating the request. context sees the raw, unvalidated request, and runs once each time a handler runs.',
+        code: `import { UnauthenticatedUserError } from '@qnx/errors'
+import { createHandler } from '@qnx/response'
+
+export const authHandler = createHandler({
+    context: async (req) => {
+        const auth = await verifyToken(req.get('authorization'))
+        if (!auth) throw new UnauthenticatedUserError()
+        return auth
+    }
+})
+
+router.get('/me', authHandler((req, ctx) => User.findById(ctx.userId)))
+
+router.get('/orders/:id', authHandler({ params: idParams }, (req, ctx) => {
+    return Order.find(ctx, req.params.id)
+}))`
+    },
     unauthenticated: {
         description: `Send an unauthenticated response. Status: 401. Throwing UnauthenticatedUserError sends { message, error, errorCode: "unauthenticated" } with the message you pass, or "Unauthenticated" without one.`,
         code: `import { errorApiResponse } from '@qnx/response'
@@ -299,13 +319,14 @@ router.delete('/:id', asyncValidatorHandler({ params: idParams }, remove))`
 | Export | Purpose |
 | --- | --- |
 | \`asyncValidatorHandler(fn)\`, \`asyncValidatorHandler({ body, query, params }, fn)\` | Wraps a route or middleware: see handler-return-values. With schemas, validates the request first and types \`req\`: see zod-validation |
+| \`createHandler({ context })\` | Returns a version of \`asyncValidatorHandler\` whose functions receive \`(req, ctx, res, next)\`: see handler-context |
 | \`initializeApiResponse()\` / \`ApiResponse.getInstance()\` | Starts a response |
 | \`setResponseOptions({ exposeServerError, onServerError, mapError, serverErrorMessage })\` | \`exposeServerError: true\` adds \`serverError\` with the name, message and stack to 500s; it's \`false\` by default. \`onServerError(error, req)\` is called for unexpected errors (type \`ServerErrorHandler\`). \`mapError(error, req)\` turns other libraries' errors into an \`ApiError\` (type \`ErrorMapper\`), and \`serverErrorMessage\` sets the 500 message. See server-error |
 | \`notFoundHandler\` | Express middleware that sends 404 \`{ message: 'Route not found.', error, errorCode: 'not_found' }\`: \`app.use(notFoundHandler)\` after your routes |
 | \`apiErrorHandler\` | Express error middleware that sends errors the way the handler does: \`app.use(apiErrorHandler)\` after your routes |
 | \`errorApiResponse(res, error)\` | Sends the response for any error, the way the handler does. Use it in plain Express code |
 
-**Types:** \`RequestSchemas\` (\`{ body?, query?, params? }\`), \`ValidatedRequest<Schemas, Req>\` (the typed request), \`StandardSchemaV1\` (what a schema must implement), \`AsyncHandler\`, \`ExecuteFun\`, \`ResponseOptions\`, \`ServerErrorHandler\`, \`ErrorMapper\`, \`ApiSuccessBody\`, \`ApiErrorBody\`, \`ApiResponseBody\` (for typing clients and tests), \`AdditionalFields\`.
+**Types:** \`RequestSchemas\` (\`{ body?, query?, params? }\`), \`ValidatedRequest<Schemas, Req>\` (the typed request), \`StandardSchemaV1\` (what a schema must implement), \`AsyncHandler\`, \`ExecuteFun\`, \`ContextHandler\` (what \`createHandler\` returns), \`ContextExecuteFun\`, \`ResponseOptions\`, \`ServerErrorHandler\`, \`ErrorMapper\`, \`ApiSuccessBody\`, \`ApiErrorBody\`, \`ApiResponseBody\` (for typing clients and tests), \`AdditionalFields\`.
 
 **Removed in 1.0:** \`resourceRoute\`, \`invalidApiResponse\`, \`invalidValueApiResponse\`, \`throwInvalidValueApiResponse\`, \`unauthenticateApiResponse\`, \`serverErrorApiResponse\`, \`setCallback\`, \`errorFormatter\`, \`ApiResponseErrorsValue\`, \`.response(res)\` (now \`.send(res)\`), \`.setError()\` and \`.setServerError()\`.
 

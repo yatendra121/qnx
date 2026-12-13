@@ -5,8 +5,8 @@ export type {
     ApiResponseBody,
     ApiSuccessBody
 } from './lib/apiResponse'
-export { asyncValidatorHandler } from './lib/handler'
-export type { AsyncHandler, ExecuteFun } from './lib/handler'
+export { asyncValidatorHandler, createHandler } from './lib/handler'
+export type { AsyncHandler, ContextExecuteFun, ContextHandler, ExecuteFun } from './lib/handler'
 export { errorApiResponse } from './lib/errorResponse'
 export { apiErrorHandler, notFoundHandler } from './lib/middleware'
 export { setResponseOptions } from './lib/options'
