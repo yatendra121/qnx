@@ -151,7 +151,7 @@ A 1.0 error body:
 - It works with zod 3.24 or later, valibot, ArkType and any other [Standard Schema](https://standardschema.dev) library. `@qnx/response` doesn't depend on any of them.
 - Every part is checked before responding, so the client gets one 400 with the field errors of all three. Each field is keyed by its name, such as `email`. An error about a whole part, such as a missing body, is keyed `body`, `query` or `params`.
 - `req.body`, `req.query` and `req.params` are replaced with the schemas' output, so coercions and defaults apply, and TypeScript knows their types. This works with Express 5's read-only `req.query` too.
-- A schema key other than `body`, `query` or `params`, or a value that isn't a schema, throws when the route is registered, not on the first request.
+- A schema key other than `body`, `query` or `params`, or a value that isn't a schema, throws when the route is registered, not on the first request. Since 1.0.0-beta.3, so does a schema that is `undefined`, such as `{ body: undefined }`, which skipped validation in earlier betas. Leave the key out instead.
 - Schemas are optional. `asyncValidatorHandler(async (req) => ...)` still works, and a ZodError thrown by `schema.parse()` in your function still sends a 400.
 
 ```ts

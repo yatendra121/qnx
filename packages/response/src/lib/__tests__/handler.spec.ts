@@ -626,7 +626,34 @@ describe('asyncValidatorHandler registration', () => {
         ).toThrow(/only body, query and params, not "headers"/)
     })
 
-    it('accepts an undefined schema for a part', () => {
-        expect(() => asyncValidatorHandler({ body: undefined }, async () => 1)).not.toThrow()
+    // TypeScript allows this one, also when a circular import makes the schema undefined.
+    it.each(['body', 'query', 'params'])(
+        'rejects an undefined %s schema, which would skip validation',
+        (part) => {
+            expect(() => asyncValidatorHandler({ [part]: undefined }, async () => 1)).toThrow(
+                new TypeError(
+                    `The ${part} schema is undefined. Check for a circular import, or leave out "${part}" if it needs no validation.`
+                )
+            )
+        }
+    )
+
+    it.each<[string, unknown[]]>([
+        ['undefined schemas', [undefined, () => 1]],
+        ['null schemas', [null, () => 1]],
+        ['schemas after the function', [() => 1, {}]]
+    ])('rejects %s, which would skip validation', (_label, args) => {
+        expect(() => (asyncValidatorHandler as (...args: unknown[]) => unknown)(...args)).toThrow(
+            new TypeError(
+                'asyncValidatorHandler takes (handler) or (schemas, handler), with schemas such as { body: schema }.'
+            )
+        )
+    })
+
+    it('accepts schemas without any part, and a list of functions passed to map', () => {
+        expect(asyncValidatorHandler({}, async () => 1)).toBeTypeOf('function')
+        // map also passes the index and the array.
+        const functions: Array<() => unknown> = [() => 1, () => 2]
+        expect(functions.map(asyncValidatorHandler as never)).toHaveLength(2)
     })
 })

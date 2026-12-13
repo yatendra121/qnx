@@ -164,6 +164,13 @@ function readArguments<Func extends (...args: never[]) => unknown>(
     if (typeof func !== 'function') {
         throw new TypeError(`${caller} needs a function to run for each request.`)
     }
+    // Anything else without schemas is a mistake that would skip validation on every request,
+    // such as schemas that are undefined because of a circular import.
+    if (!schemas && (typeof schemasOrFunc !== 'function' || typeof maybeFunc === 'object')) {
+        throw new TypeError(
+            `${caller} takes (handler) or (schemas, handler), with schemas such as { body: schema }.`
+        )
+    }
     if (schemas) assertRequestSchemas(caller, schemas)
     return { schemas, func }
 }

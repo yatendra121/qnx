@@ -270,7 +270,7 @@ An invalid request gets a `400` with an error for each field, and your function 
 - Nested fields have dotted keys, such as `address.city` or `tags.0`. An error about a whole part, such as a missing body, uses the part's name: `body`. Express 4's `express.json()` sets `req.body` to `{}` when there is no body, so there the client gets an error for each required field instead.
 - Async refinements work, for example to check that an email isn't taken.
 - A ZodError thrown inside your function, for example by `schema.parse()`, gets the same 400.
-- A key other than `body`, `query` and `params`, or a schema that isn't a Standard Schema (such as zod before 3.24), throws a `TypeError` when the route is registered.
+- A key other than `body`, `query` and `params`, or a schema that isn't a Standard Schema (such as zod before 3.24), throws a `TypeError` when the route is registered. So does a schema that is `undefined`, for example because of a circular import. For a schema you only need sometimes, leave the key out: `strict ? { body } : {}`.
 
 ### Throw errors
 
@@ -606,6 +606,8 @@ Create one for each kind of context. They don't share anything:
 export const webhookHandler = createHandler({ context: (req) => verifySignature(req) })
 ```
 
+A signature covers the body's bytes as they were sent, so `verifySignature` needs the raw body, not `req.body`. `express.json` can keep it: `express.json({ verify: (req, _res, buffer) => void Object.assign(req, { rawBody: buffer }) })`.
+
 If `context` is missing or isn't a function, `createHandler` throws a `TypeError` when the app starts.
 
 ### Typed requests
@@ -684,7 +686,7 @@ if (body.errorCode !== undefined) {
 
 The function doesn't have to be `async`; a plain function's return value is handled the same way.
 
-Express sets `req.route` only while a route runs, which is how the two cases are told apart.
+Express sets `req.route` when a route runs, which is how the two cases are told apart. It stays set afterwards, so middleware that runs after a matching route called `next()` is treated as a route: returning nothing sends the 204. Call `next()` yourself in middleware mounted after such a route.
 
 If you pass `next` to a callback that runs later, return a promise that waits for it; otherwise the 204 is sent first. The same goes for a response sent in a callback: `return stream.pipe(res)`, not just `stream.pipe(res)`.
 
@@ -905,7 +907,7 @@ asyncValidatorHandler({ body, query, params }, async (req) => {
 })
 ```
 
-Each schema is optional. A key other than `body`, `query` and `params`, or a value that isn't a Standard Schema (such as zod before 3.24), throws a `TypeError` when the route is registered, instead of skipping validation or failing on every request. See [Validate the request](#validate-the-request), [what the handler does with your return value](#what-the-handler-does-with-your-return-value) and [how thrown errors become responses](#how-thrown-errors-become-responses).
+Each schema is optional. A key other than `body`, `query` and `params`, or a value that is `undefined` or isn't a Standard Schema (such as zod before 3.24), throws a `TypeError` when the route is registered, instead of skipping validation or failing on every request. See [Validate the request](#validate-the-request), [what the handler does with your return value](#what-the-handler-does-with-your-return-value) and [how thrown errors become responses](#how-thrown-errors-become-responses).
 
 ### `createHandler({ context })`
 

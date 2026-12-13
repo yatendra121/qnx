@@ -1,3 +1,6 @@
+import { createHmac, timingSafeEqual } from 'node:crypto'
+import { get } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import express from 'express'
 import type { NextFunction, Request, RequestHandler, Response } from 'express'
 import request from 'supertest'
@@ -192,6 +195,218 @@ describe('createHandler context', () => {
     })
 })
 
+describe('createHandler in the request lifecycle', () => {
+    it('keeps many overlapping requests apart, whatever their outcome', async () => {
+        const context = vi.fn(async (req: Request) => {
+            await new Promise((resolve) => setTimeout(resolve, Math.random() * 10))
+            return getAuth(req)
+        })
+        const func = vi.fn<ContextExecuteFun<Request, Auth>>()
+        const app = jsonApp()
+        app.get(
+            '/orders/:id',
+            createHandler({ context })({ params: idParams }, async (req, ctx, res, next) => {
+                func(req as never, ctx, res, next)
+                await tick()
+                return { header: req.get('x-user'), ctx: ctx.userId, id: req.params.id }
+            })
+        )
+        const server = app.listen(0)
+
+        try {
+            await Promise.all(
+                Array.from({ length: 60 }, async (_value, index) => {
+                    const valid = index % 3 !== 1
+                    const call = request(server).get(`/orders/${valid ? index : 'nope'}`)
+                    // A third are signed out, a third invalid, and a third succeed.
+                    const response = await (index % 3 === 0
+                        ? call
+                        : call.set('x-user', `user-${index}`))
+                    expect(response.status).toBe([401, 400, 200][index % 3])
+                    if (response.status === 200)
+                        expect(response.body.data).toEqual({
+                            header: `user-${index}`,
+                            ctx: `user-${index}`,
+                            id: index
+                        })
+                })
+            )
+        } finally {
+            server.close()
+        }
+        expect(context).toHaveBeenCalledTimes(60)
+        expect(func).toHaveBeenCalledTimes(20)
+    })
+
+    it("passes next('route') on, and the next handler creates its own context", async () => {
+        let contexts = 0
+        const handler = createHandler({ context: () => ++contexts })
+        const skipped = vi.fn()
+        const app = jsonApp()
+        app.get(
+            '/',
+            handler((_req, _ctx, _res, next) => next('route')),
+            skipped
+        )
+        app.get(
+            '/',
+            handler((_req, ctx) => ctx)
+        )
+
+        expect((await request(app).get('/')).body).toEqual({ data: 2 })
+        expect(skipped).not.toHaveBeenCalled()
+    })
+
+    it('keeps the first response when the request was answered while context ran', async () => {
+        const onServerError = vi.fn()
+        setResponseOptions({ onServerError })
+        const app = jsonApp()
+        app.use((_req, res, next) => {
+            setTimeout(() => res.status(503).json({ timeout: true }), 5)
+            next()
+        })
+        const done = new Promise<void>((resolve) => {
+            app.get(
+                '/',
+                createHandler({
+                    context: () => new Promise((ready) => setTimeout(ready, 30))
+                })(() => {
+                    setTimeout(resolve, 5)
+                    return 'late'
+                })
+            )
+        })
+
+        const response = await request(app).get('/')
+        await done
+
+        expect(response.status).toBe(503)
+        expect(response.body).toEqual({ timeout: true })
+        expect(onServerError).not.toHaveBeenCalled()
+    })
+
+    it('survives a client that disconnects while context runs', async () => {
+        const onServerError = vi.fn()
+        setResponseOptions({ onServerError })
+        let contextStarted: () => void = () => undefined
+        const started = new Promise<void>((resolve) => (contextStarted = resolve))
+        const app = jsonApp()
+        const finished = new Promise<boolean>((resolve) => {
+            app.get(
+                '/',
+                createHandler({
+                    context: async (req) => {
+                        const closed = new Promise((done) => req.res?.once('close', done))
+                        contextStarted()
+                        await closed
+                    }
+                })((_req, _ctx, res) => {
+                    setTimeout(() => resolve(res.closed), 5)
+                    return 'nobody reads this'
+                })
+            )
+        })
+        const server = app.listen(0)
+
+        try {
+            const client = get({ port: (server.address() as AddressInfo).port })
+            client.on('error', () => undefined)
+            await started
+            client.destroy()
+            // An unhandled rejection or exception would fail the test run.
+            expect(await finished).toBe(true)
+            expect(onServerError).not.toHaveBeenCalled()
+        } finally {
+            server.close()
+        }
+    })
+
+    it('leaves the request body readable as a stream after an async context', async () => {
+        const app = express()
+        app.post(
+            '/',
+            createHandler({ context: tick })(async (req) => {
+                let length = 0
+                for await (const chunk of req) length += (chunk as Buffer).length
+                return length
+            })
+        )
+
+        const response = await request(app)
+            .post('/')
+            .set('content-type', 'application/octet-stream')
+            .send(Buffer.alloc(200_000))
+        expect(response.body).toEqual({ data: 200_000 })
+    })
+
+    it('continues from middleware that calls next(), also after a route that did', async () => {
+        const app = jsonApp()
+        // Express leaves req.route set after this route, so returning nothing in the middleware
+        // would send 204 here; calling next() always continues.
+        app.all('/items', (_req, _res, next) => next())
+        app.use(
+            createHandler({ context: getAuth })((_req, ctx, res, next) => {
+                res.locals.user = ctx.userId
+                next()
+            })
+        )
+        app.get('/items', (_req, res) => void res.json(res.locals))
+
+        const response = await request(app).get('/items').set('x-user', 'ada')
+        expect(response.status).toBe(200)
+        expect(response.body).toEqual({ user: 'ada' })
+    })
+})
+
+describe('createHandler for a signed webhook', () => {
+    type RawRequest = Request & { rawBody?: Buffer }
+    const sign = (body: string) => createHmac('sha256', 'test-key').update(body).digest('hex')
+    const app = express()
+    // The signature covers the bytes as sent, which express.json() doesn't keep by itself.
+    app.use(
+        express.json({
+            verify: (req, _res, buffer) => {
+                ;(req as RawRequest).rawBody = buffer
+            }
+        })
+    )
+    const webhookHandler = createHandler({
+        context: (req: RawRequest) => {
+            const expected = Buffer.from(sign(req.rawBody?.toString() ?? ''))
+            const received = Buffer.from(req.get('x-signature') ?? '')
+            if (received.length !== expected.length || !timingSafeEqual(received, expected))
+                throw new ForbiddenError('Bad signature.')
+            return { provider: 'shop' as const }
+        }
+    })
+    app.post(
+        '/webhook',
+        webhookHandler({ body: z.object({ event: z.string() }) }, (req, ctx) => ({
+            ...ctx,
+            event: req.body.event
+        }))
+    )
+    const post = (body: string, signature: string) =>
+        request(app)
+            .post('/webhook')
+            .set('content-type', 'application/json')
+            .set('x-signature', signature)
+            .send(body)
+
+    it('checks the signature of the raw body before validating it', async () => {
+        // Spacing that JSON.stringify(req.body) wouldn't reproduce.
+        const body = '{ "event" : "paid" }'
+        expect((await post(body, sign(body))).body).toEqual({
+            data: { provider: 'shop', event: 'paid' }
+        })
+        expect((await post('{}', sign('{}'))).status).toBe(400)
+        // Forged and invalid: the sender learns nothing about the schema.
+        const forged = await post('{}', sign(body))
+        expect(forged.status).toBe(403)
+        expect(forged.body.errors).toBeUndefined()
+    })
+})
+
 describe('createHandler when context throws', () => {
     const contexts: Array<[string, (error: unknown) => (req: Request) => unknown]> = [
         [
@@ -277,6 +492,36 @@ describe('createHandler when context throws', () => {
     )
 })
 
+describe('createHandler when context throws something unusual', () => {
+    const throwingName = Object.defineProperty({}, 'name', {
+        get() {
+            throw new Error('no name')
+        }
+    })
+    it.each([
+        ['undefined', undefined],
+        ['null', null],
+        ['a string', 'no session'],
+        ['an object without a prototype', Object.create(null)],
+        ['an object whose name throws', throwingName]
+    ])('sends a 500 and reports an Error for %s', async (_label, thrown) => {
+        const onServerError = vi.fn()
+        setResponseOptions({ onServerError })
+        const func = vi.fn()
+        const app = jsonApp()
+        app.get('/', createHandler({ context: () => Promise.reject(thrown) })(func))
+
+        const response = await request(app).get('/')
+        await tick()
+
+        expect(response.status).toBe(500)
+        expect(response.body.errorCode).toBe('server_error')
+        expect(func).not.toHaveBeenCalled()
+        expect(onServerError).toHaveBeenCalledTimes(1)
+        expect(onServerError.mock.calls[0][0]).toBeInstanceOf(Error)
+    })
+})
+
 describe('handlers created separately', () => {
     it('each use their own context', async () => {
         const getWebhook = vi.fn((req: Request) => {
@@ -337,6 +582,20 @@ describe('createHandler mistakes fail at startup', () => {
         )
     })
 
+    // Each would skip validation on every request. `undefined` gets past TypeScript when the
+    // schemas come from a circular import.
+    it.each<[string, unknown[]]>([
+        ['undefined schemas', [undefined, () => 1]],
+        ['null schemas', [null, () => 1]],
+        ['schemas after the function', [() => 1, { params: idParams }]]
+    ])('for %s', (_label, args) => {
+        expect(() => (handler as (...args: unknown[]) => unknown)(...args)).toThrow(
+            new TypeError(
+                'A handler from createHandler takes (handler) or (schemas, handler), with schemas such as { body: schema }.'
+            )
+        )
+    })
+
     it('for invalid schemas', () => {
         expect(() => handler({ headers: idParams } as never, () => 1)).toThrow(
             new TypeError(
@@ -346,6 +605,7 @@ describe('createHandler mistakes fail at startup', () => {
         expect(() => handler({ body: {} } as never, () => 1)).toThrow(
             /body schema isn't a Standard Schema/
         )
+        expect(() => handler({ body: undefined }, () => 1)).toThrow(/body schema is undefined/)
     })
 })
 

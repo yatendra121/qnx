@@ -306,6 +306,16 @@ app.use(notFoundHandler)`,
         docs: 'get-response-docs { "pattern": "async-handler" }'
     },
     {
+        id: 'handler-schema-undefined',
+        package: 'response',
+        title: 'A request schema is undefined',
+        patterns: [/The (body|query|params) schema is undefined/i,
+            /(asyncValidatorHandler|handler from createHandler) takes \(handler\) or \(schemas, handler\)/i],
+        cause: 'The schemas passed to asyncValidatorHandler or a handler from createHandler are undefined, or come after the function. A circular import is the usual cause of an undefined schema. It would skip validation on every request, so the app fails at startup instead.',
+        fix: 'Check how the schema is imported, and pass the schemas first. For a part that needs no validation, leave its key out: { body: undefined } is rejected, {} is not.',
+        docs: 'get-response-docs { "pattern": "async-handler" }'
+    },
+    {
         id: 'headers-already-sent',
         package: 'response',
         title: 'Response sent twice',

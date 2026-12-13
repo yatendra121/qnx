@@ -235,6 +235,18 @@ describe('createHandler types', () => {
             // @ts-expect-error ctx may be null
             return ctx.userId
         })
+        // ctx narrows on a discriminant, next to a validated request.
+        const caller = createHandler({
+            context: async (req) =>
+                req.headers.id
+                    ? { kind: 'user' as const, userId: 'x' }
+                    : { kind: 'guest' as const, ip: req.ip }
+        })
+        caller({ params }, (req, ctx) => {
+            expectTypeOf(req.params).toEqualTypeOf<{ id: number }>()
+            if (ctx.kind === 'user') expectTypeOf(ctx.userId).toEqualTypeOf<string>()
+            else expectTypeOf(ctx.ip).toEqualTypeOf<string | undefined>()
+        })
         // An inline object, without a named type.
         createHandler({ context: () => ({ requestId: 'x', startedAt: new Date() }) })(
             (_req, ctx) => {
@@ -295,6 +307,10 @@ describe('createHandler types', () => {
 
         type TenantRequest = Request & { tenant: string }
         authHandler((req: TenantRequest, ctx) => [req.tenant, ctx.role])
+        authHandler((req: Request<{ slug: string }>, ctx) => {
+            expectTypeOf(req.params).toEqualTypeOf<{ slug: string }>()
+            expectTypeOf(ctx).toEqualTypeOf<Auth>()
+        })
     })
 
     it('rejects mistakes', () => {
@@ -309,8 +325,14 @@ describe('createHandler types', () => {
         authHandler((_req, ctx) => ctx.email)
         // @ts-expect-error ctx isn't a Response
         authHandler((_req: Request, res: Response) => res.end())
+        // @ts-expect-error not the context's type
+        authHandler((_req, ctx: { email: string }) => ctx.email)
         // @ts-expect-error a function is needed next to the schemas
         authHandler({ params })
+        // @ts-expect-error the schemas come first
+        authHandler((_req: Request, ctx: Auth) => ctx.userId, { params })
+        // @ts-expect-error schemas can be left out, not undefined
+        authHandler(undefined, () => 1)
         // @ts-expect-error only body, query and params are validated
         authHandler({ headers: params }, () => 1)
         // @ts-expect-error not in the schema
