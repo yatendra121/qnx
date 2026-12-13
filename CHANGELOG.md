@@ -1,3 +1,13 @@
+## 1.0.0-beta.3 (2026-12-13)
+
+### 🩹 Fixes
+
+- @qnx/response: add createHandler({ context }), a version of asyncValidatorHandler whose functions also receive a typed context, such as the signed-in user, as (req, ctx, res, next). asyncValidatorHandler and createHandler now throw at startup for schemas that are undefined or passed after the function, such as { body: undefined }, which skipped validation in earlier betas ([b3d33ab](https://github.com/yatendra121/qnx/commit/b3d33ab))
+
+### ❤️ Thank You
+
+- yatendra121
+
 ## 1.0.0-beta.2 (2026-12-05)
 
 ### 🩹 Fixes
