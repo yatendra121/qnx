@@ -5,12 +5,12 @@ import { assertRequestSchemas, validateRequest } from './validation'
 import type { RequestSchemas, ValidatedRequest } from './validation'
 
 /**
- * The function `asyncValidatorHandler` runs for each request, usually async. What it returns is
+ * The function `apiHandler` runs for each request, usually async. What it returns is
  * the response: an `ApiResponse`, or any other value to send as `data`.
  */
 export type ExecuteFun<T> = (req: T, res: ExResponse, next: NextFunction) => unknown
 
-/** The Express handler `asyncValidatorHandler` returns. */
+/** The Express handler `apiHandler` returns. */
 export type AsyncHandler = (req: ExRequest, res: ExResponse, next: NextFunction) => Promise<void>
 
 /**
@@ -24,7 +24,7 @@ export type ContextExecuteFun<T, Context> = (
     next: NextFunction
 ) => unknown
 
-/** What `createHandler` returns. Call it like `asyncValidatorHandler`, with or without schemas. */
+/** What `createHandler` returns. Call it like `apiHandler`, with or without schemas. */
 export interface ContextHandler<Context> {
     <T extends ExRequest = ExRequest>(func: ContextExecuteFun<T, Context>): AsyncHandler
     <S extends RequestSchemas, T extends ExRequest = ExRequest>(
@@ -46,7 +46,7 @@ export interface ContextHandler<Context> {
  * (`return stream.pipe(res)`), or the 204 is sent first.
  *
  * ```ts
- * router.get('/users/:id', asyncValidatorHandler(async (req) => {
+ * router.get('/users/:id', apiHandler(async (req) => {
  *     const user = await User.findById(req.params.id)
  *     if (!user) throw new NotFoundError('User not found.')
  *     return user
@@ -55,16 +55,14 @@ export interface ContextHandler<Context> {
  *
  * @param func - The function to run for each request.
  */
-export function asyncValidatorHandler<T extends ExRequest = ExRequest>(
-    func: ExecuteFun<T>
-): AsyncHandler
+export function apiHandler<T extends ExRequest = ExRequest>(func: ExecuteFun<T>): AsyncHandler
 /**
  * Validates the request first, with a zod 4 (or any Standard Schema) schema for each of `body`,
  * `query` and `params`. Invalid requests get a 400 with every field error, and your function
  * receives the parsed values, typed:
  *
  * ```ts
- * router.post('/users', asyncValidatorHandler({ body: createUserSchema }, async (req) => {
+ * router.post('/users', apiHandler({ body: createUserSchema }, async (req) => {
  *     return User.create(req.body) // req.body is the schema's output type
  * }))
  * ```
@@ -72,15 +70,15 @@ export function asyncValidatorHandler<T extends ExRequest = ExRequest>(
  * @param schemas - The schemas for `body`, `query` and `params`. Each is optional.
  * @param func - The function to run with the validated request.
  */
-export function asyncValidatorHandler<S extends RequestSchemas, T extends ExRequest = ExRequest>(
+export function apiHandler<S extends RequestSchemas, T extends ExRequest = ExRequest>(
     schemas: S,
     func: ExecuteFun<ValidatedRequest<S, T>>
 ): AsyncHandler
-export function asyncValidatorHandler(
+export function apiHandler(
     schemasOrFunc: RequestSchemas | ExecuteFun<ExRequest>,
     maybeFunc?: ExecuteFun<ExRequest>
 ): AsyncHandler {
-    const { schemas, func } = readArguments('asyncValidatorHandler', schemasOrFunc, maybeFunc)
+    const { schemas, func } = readArguments('apiHandler', schemasOrFunc, maybeFunc)
     if (!schemas) return toAsyncHandler(func)
     return toAsyncHandler(async (req, res, next) => {
         await validateRequest(req, schemas)
@@ -89,15 +87,22 @@ export function asyncValidatorHandler(
 }
 
 /**
- * Creates a version of `asyncValidatorHandler` whose functions also receive a context, such as
+ * The old name of `apiHandler`, kept so existing imports work. It is the same function.
+ *
+ * @deprecated Use `apiHandler`.
+ */
+export const asyncValidatorHandler = apiHandler
+
+/**
+ * Creates a version of `apiHandler` whose functions also receive a context, such as
  * the signed-in user, as their second argument. Define it once and use it for every route that
  * needs that context:
  *
  * ```ts
- * export const authHandler = createHandler({ context: (req) => getAuth(req) })
+ * export const handlerWithAuth = createHandler({ context: (req) => getAuth(req) })
  *
- * router.get('/me', authHandler((req, ctx) => users.find(ctx.userId)))
- * router.get('/orders/:id', authHandler({ params: idParams }, (req, ctx) => {
+ * router.get('/me', handlerWithAuth((req, ctx) => users.find(ctx.userId)))
+ * router.get('/orders/:id', handlerWithAuth({ params: idParams }, (req, ctx) => {
  *     return orders.find(ctx, req.params.id)
  * }))
  * ```
@@ -177,7 +182,7 @@ function readArguments<Func extends (...args: never[]) => unknown>(
 
 /**
  * The Express handler that sends what `run` returns, or an error response for what it throws.
- * `asyncValidatorHandler` and `createHandler` differ only in what they run.
+ * `apiHandler` and `createHandler` differ only in what they run.
  */
 function toAsyncHandler(run: ExecuteFun<ExRequest>): AsyncHandler {
     return async (req, res, next) => {

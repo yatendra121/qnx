@@ -39,21 +39,22 @@ export const packages: PackageInfo[] = [
         scope: 'response',
         docsTool: 'get-response-docs { "pattern": "all" }',
         exports: [
-            fn('asyncValidatorHandler',
-                "asyncValidatorHandler(func: ExecuteFun<T>): AsyncHandler, or asyncValidatorHandler({ body?, query?, params? }, func: ExecuteFun<ValidatedRequest<S, T>>): AsyncHandler. With schemas, the request is validated first (400 with every field error) and req.body, req.query and req.params have the schemas' output types"
+            fn('apiHandler',
+                "apiHandler(func: ExecuteFun<T>): AsyncHandler, or apiHandler({ body?, query?, params? }, func: ExecuteFun<ValidatedRequest<S, T>>): AsyncHandler. With schemas, the request is validated first (400 with every field error) and req.body, req.query and req.params have the schemas' output types"
             ),
+            fn('asyncValidatorHandler', 'asyncValidatorHandler: the old name of apiHandler, deprecated. The same function. Versions before 1.0.0-beta.4 have only this name'),
             fn('createHandler',
-                "createHandler({ context: (req) => Context | Promise<Context> }): ContextHandler<Context>. Returns a version of asyncValidatorHandler, called with or without schemas, whose functions receive (req, ctx, res, next). context runs before validation, once each time a handler runs, and an error it throws is sent like one the function throws"
+                "createHandler({ context: (req) => Context | Promise<Context> }): ContextHandler<Context>. Returns a version of apiHandler, called with or without schemas, whose functions receive (req, ctx, res, next). context runs before validation, once each time a handler runs, and an error it throws is sent like one the function throws"
             ),
             cls('ApiResponse', 'class ApiResponse<T = unknown>. Build with setData, setMessage, setStatusCode and the other setters, then send(res)'),
             fn('initializeApiResponse', 'initializeApiResponse<T>(): ApiResponse<T>'),
             fn('setResponseOptions',
                 "setResponseOptions(options: ResponseOptions): void. { exposeServerError: true } sends serverError (name, message, stack) in 500s; it is false by default, { onServerError: (error, req) => ... } is called for unexpected errors, { mapError: (error, req) => ApiError | undefined } converts other libraries' errors, and { serverErrorMessage } sets the 500 message"
             ),
-            constant('apiErrorHandler', 'apiErrorHandler: ErrorRequestHandler. Express error middleware that sends errors the way asyncValidatorHandler does: app.use(apiErrorHandler) after the routes'),
+            constant('apiErrorHandler', 'apiErrorHandler: ErrorRequestHandler. Express error middleware that sends errors the way apiHandler does: app.use(apiErrorHandler) after the routes'),
             constant('notFoundHandler', 'notFoundHandler: RequestHandler. Sends 404 { message: "Route not found.", error, errorCode: "not_found" }: app.use(notFoundHandler) after the routes, before apiErrorHandler'),
-            fn('errorApiResponse', 'errorApiResponse(response: Response, error: unknown): Response. Sends any thrown value the way asyncValidatorHandler does, for plain Express middleware'),
-            type('AsyncHandler', 'AsyncHandler = (req: Request, res: Response, next: NextFunction) => Promise<void>. What asyncValidatorHandler returns'),
+            fn('errorApiResponse', 'errorApiResponse(response: Response, error: unknown): Response. Sends any thrown value the way apiHandler does, for plain Express middleware'),
+            type('AsyncHandler', 'AsyncHandler = (req: Request, res: Response, next: NextFunction) => Promise<void>. What apiHandler returns'),
             type('RequestSchemas', 'RequestSchemas = { body?: StandardSchemaV1; query?: StandardSchemaV1; params?: StandardSchemaV1 }'),
             type('ValidatedRequest', 'ValidatedRequest<Schemas, Req = Request>: Req with body, query and params replaced by the output types of their schemas'),
             type('StandardSchemaV1', 'StandardSchemaV1: the Standard Schema interface (standardschema.dev), implemented by zod 4, zod/mini, valibot and ArkType'),
@@ -276,7 +277,7 @@ isFunction(() => undefined)         // true`,
             type('Message', 'Message = { message: string }')
         ],
         example: `import type { User } from '@qnx/interfaces'
-import { asyncValidatorHandler } from '@qnx/response'
+import { apiHandler } from '@qnx/response'
 import { Router, type Request } from 'express'
 
 // Use this rather than the package's own Request type: see the note below
@@ -284,8 +285,8 @@ type AuthRequest = Request & { user: User }
 
 const router = Router()
 
-// Pass the type to asyncValidatorHandler to get a typed req.user
-router.get('/me', asyncValidatorHandler<AuthRequest>(async (req) => {
+// Pass the type to apiHandler to get a typed req.user
+router.get('/me', apiHandler<AuthRequest>(async (req) => {
     return { id: req.user.id, name: req.user.name, query: req.query }
 }))`,
         notes: [

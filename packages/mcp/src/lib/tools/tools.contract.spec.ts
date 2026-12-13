@@ -19,7 +19,7 @@ import { callTool, compileStrict, fencedBlocks, runSnippet } from './__tests__/c
 import { matchKnownErrors } from './diagnose-error.tool'
 
 const { ApiError, InvalidValueError, ServerError, UnauthenticatedUserError, ValidationError } = qnxErrors
-const { asyncValidatorHandler } = qnxResponse
+const { apiHandler } = qnxResponse
 const { jwtSign, jwtVerify, jweEncrypt, jweDecrypt, generateAuthToken, decryptAuthToken, toPKCS8Secret, toSPKISecret, toSymmetricSecret } = qnxCrypto
 
 const REPO_ROOT = resolve(__dirname, '../../../../..')
@@ -55,12 +55,12 @@ async function serve(setup: (app: express.Express) => void) {
 }
 
 describe('build-api-response matches a real Express server (B5, B11)', () => {
-    const throwing = (error: unknown) => asyncValidatorHandler(async () => { throw error })
+    const throwing = (error: unknown) => apiHandler(async () => { throw error })
     const cases: [string, Record<string, unknown>, express.RequestHandler][] = [
-        ['success with data', { type: 'success', data: { id: 1 } }, asyncValidatorHandler(async () => qnxResponse.initializeApiResponse().setData({ id: 1 }))],
-        ['success with an array', { type: 'success', data: [1, 2] }, asyncValidatorHandler(async () => [1, 2])],
-        ['success, message only', { type: 'success', message: 'Deleted.' }, asyncValidatorHandler(async () => qnxResponse.initializeApiResponse().setMessage('Deleted.'))],
-        ['success with 201', { type: 'success', data: { id: 1 }, statusCode: 201 }, asyncValidatorHandler(async () => qnxResponse.ApiResponse.getInstance().setStatusCode(201).setData({ id: 1 }))],
+        ['success with data', { type: 'success', data: { id: 1 } }, apiHandler(async () => qnxResponse.initializeApiResponse().setData({ id: 1 }))],
+        ['success with an array', { type: 'success', data: [1, 2] }, apiHandler(async () => [1, 2])],
+        ['success, message only', { type: 'success', message: 'Deleted.' }, apiHandler(async () => qnxResponse.initializeApiResponse().setMessage('Deleted.'))],
+        ['success with 201', { type: 'success', data: { id: 1 }, statusCode: 201 }, apiHandler(async () => qnxResponse.ApiResponse.getInstance().setStatusCode(201).setData({ id: 1 }))],
         ['validation-error', { type: 'validation-error', errors: { email: ['bad', 'worse'], name: ['short'] } }, throwing(new ValidationError('x', { errors: { email: ['bad', 'worse'], name: ['short'] } }))],
         ['validation-error, no fields', { type: 'validation-error', errors: {} }, throwing(new ValidationError('Validation failed', { errors: {} }))],
         ['invalid-value', { type: 'invalid-value', field: 'email', error: 'bad' }, throwing(new InvalidValueError('bad', { key: 'email' }))],
@@ -397,7 +397,7 @@ describe('@qnx/client guidance classifies every real response (B3)', () => {
 
     beforeAll(async () => {
         app = await serve((server) => {
-            const handler = asyncValidatorHandler
+            const handler = apiHandler
             server.get('/data', handler(async () => ({ id: 1 })))
             server.delete('/delete', handler(async () => qnxResponse.initializeApiResponse().setMessage('Deleted.')))
             server.get('/validation', handler(async () => { throw new InvalidValueError('Bad email.', { key: 'email' }) }))
@@ -787,19 +787,19 @@ describe('get-guide code runs against the real packages', () => {
             const server = await serve((app) => {
             app.use(express.json())
                 app.get('/unexpected',
-                    asyncValidatorHandler(async () => { throw new Error('password=hunter2') }))
+                    apiHandler(async () => { throw new Error('password=hunter2') }))
             app.get('/duplicate',
-                    asyncValidatorHandler(async () => {
+                    apiHandler(async () => {
                         throw uniqueViolation
                     })
                 )
                 app.get(
                     '/conflict',
-                    asyncValidatorHandler(async () => { throw new ApiError('Conflict.', { status: 409 }) }))
+                    apiHandler(async () => { throw new ApiError('Conflict.', { status: 409 }) }))
             app.get('/zod',
-                    asyncValidatorHandler(async () => z.string().parse(1)))
+                    apiHandler(async () => z.string().parse(1)))
             app.post('/json',
-                    asyncValidatorHandler(async (req) => req.body))
+                    apiHandler(async (req) => req.body))
                 app.use(qnxResponse.apiErrorHandler)
         })
         const unexpected = await server.request('GET', '/unexpected')
@@ -849,8 +849,8 @@ describe('@qnx/response docs state real behaviour (B5, B8, B16)', () => {
 
     it('explains the 204 from a route returning nothing, and that use() middleware continues', async () => {
         const server = await serve((app) => {
-            app.use(asyncValidatorHandler(async () => undefined))
-            app.delete('/x', asyncValidatorHandler(async () => undefined))
+            app.use(apiHandler(async () => undefined))
+            app.delete('/x', apiHandler(async () => undefined))
         })
         const real = await server.request('DELETE', '/x')
         await server.close()
@@ -945,7 +945,7 @@ describe('diagnose-error recognises what the libraries really throw', () => {
         }],
         ['malformed-token', () => jwtVerify('garbage', secret)],
         ['malformed-token', async () => jweDecrypt('garbage', await toPKCS8Secret(privateKey, 'ECDH-ES+A128KW'))],
-        ['handler-not-a-function', () => asyncValidatorHandler(undefined as never)],
+        ['handler-not-a-function', () => apiHandler(undefined as never)],
         ['invalid-status-code', () => new ApiError('x', { status: 9999 })],
         ['invalid-status-code', () => qnxResponse.initializeApiResponse().setStatusCode(9999)]
     ]
@@ -956,6 +956,10 @@ describe('diagnose-error recognises what the libraries really throw', () => {
     })
 
     it.each([
+        // Thrown by versions that only had the old name.
+        ['handler-not-a-function', 'TypeError: asyncValidatorHandler needs a function to run for each request.'],
+        ['handler-schema-undefined', 'TypeError: asyncValidatorHandler takes (handler) or (schemas, handler), with schemas such as { body: schema }.'],
+        ['handler-schema-undefined', 'TypeError: The body schema is undefined. Check for a circular import.'],
         ['missing-key-env', 'Error: JWE public key is not found in environment variables.'],
         ['pem-literal-newlines', 'DOMException [InvalidCharacterError]: Invalid character'],
         ['pem-literal-newlines', 'SyntaxError: Found a character that cannot be part of a valid base64 string.'],
@@ -1023,7 +1027,7 @@ describe('tools stay fast on hostile input, since the endpoint is public', () =>
     const repeat = (text: string) => text.repeat(Math.ceil(SIZE / text.length)).slice(0, SIZE)
 
     it.each([
-        '.query(', '.query(x(err,', 'res.status(500).json(', 'fetch(', 'jwtSign(', 'asyncValidatorHandler(', 'asyncValidatorHandler(async () => {',
+        '.query(', '.query(x(err,', 'res.status(500).json(', 'fetch(', 'jwtSign(', 'apiHandler(', 'apiHandler(async () => {',
         'logger.error(', 'logger.error(a,{', '.setError(', 'generateAuthToken(', 's=toSymmetricSecret(x);jwtSign({},s);', 'router.get(a,', '(', '{', '"', '\\', '/*'
     ])('%s repeated', async (unit) => {
         const code = repeat(unit)
@@ -1089,15 +1093,18 @@ describe('review-code finds real mistakes without flagging correct code', () => 
         ((await callTool('review-code', { code }, config)).json().findings as { rule: string }[]).map(({ rule }) => rule)
 
     it.each([
+        ['handler-returns-nothing', `router.delete('/x', apiHandler(async (req) => {\n    await Item.delete(req.params.id)\n}))`],
+        ['plain-error-reaches-client', `router.get('/x', apiHandler(async () => {\n    throw new Error('db password wrong')\n}))`],
+        // The deprecated name of apiHandler is checked the same way.
         ['handler-returns-nothing', `router.delete('/x', asyncValidatorHandler(async (req) => {\n    await Item.delete(req.params.id)\n}))`],
-        ['plain-error-reaches-client', `router.get('/x', asyncValidatorHandler(async () => {\n    throw new Error('db password wrong')\n}))`],
+        ['route-without-async-handler', `const list = asyncValidatorHandler(async () => items)\nrouter.get('/x', (req, res) => { res.json({}) })`],
         ['deprecated-response-helper', `throwInvalidValueApiResponse('a', 'b')`],
-        ['route-without-async-handler', `import { asyncValidatorHandler } from '@qnx/response'\nrouter.get('/x', (req, res) => { res.json({}) })`],
+        ['route-without-async-handler', `import { apiHandler } from '@qnx/response'\nrouter.get('/x', (req, res) => { res.json({}) })`],
         ['removed-errors-api', `ApiResponseErrorsValue.getInstance().addError('a', '1')`],
         ['removed-errors-api', `setErrorCodes({ VALIDATION_ERROR_CODE: 422 })`],
         [
             'deprecated-response-helper',
-            `router.get('/x', asyncValidatorHandler(async () => serverErrorApiResponse('x')))`
+            `router.get('/x', apiHandler(async () => serverErrorApiResponse('x')))`
         ],
         ['deprecated-response-helper', `initializeApiResponse().setCallback(() => {})`],
         ['client-get-error-check', `if (res.getError()) { show() }`],
@@ -1119,10 +1126,10 @@ describe('review-code finds real mistakes without flagging correct code', () => 
     })
 
     it.each([
-        ['a handler that returns', `router.delete('/x', asyncValidatorHandler(async () => {\n    await a()\n    return initializeApiResponse().setMessage('Deleted.')\n}))`],
-        ['a handler that only throws', `router.get('/x', asyncValidatorHandler(async () => {\n    throw new ServerError('Safe')\n}))`],
-        ['an expression-bodied handler', `router.get('/x', asyncValidatorHandler(async () => items))`],
-        ['a handler that uses res', `router.get('/x', asyncValidatorHandler(async (req, res) => {\n    res.redirect('/y')\n}))`],
+        ['a handler that returns', `router.delete('/x', apiHandler(async () => {\n    await a()\n    return initializeApiResponse().setMessage('Deleted.')\n}))`],
+        ['a handler that only throws', `router.get('/x', apiHandler(async () => {\n    throw new ServerError('Safe')\n}))`],
+        ['an expression-bodied handler', `router.get('/x', apiHandler(async () => items))`],
+        ['a handler that uses res', `router.get('/x', apiHandler(async (req, res) => {\n    res.redirect('/y')\n}))`],
         ['a generic unauthenticated message', `throw new UnauthenticatedUserError('Unauthenticated')`],
         ['a custom unauthenticated message, which is sent', `throw new UnauthenticatedUserError('Session expired')`
         ],
@@ -1173,7 +1180,7 @@ describe('review-code finds real mistakes without flagging correct code', () => 
     })
 
     it("finds the mistakes in the evaluation's code, with its limits stated", async () => {
-        const output = (await callTool('review-code', { code: `router.delete('/items/:id', asyncValidatorHandler(async (req) => {
+        const output = (await callTool('review-code', { code: `router.delete('/items/:id', apiHandler(async (req) => {
     await Item.remove(req.params.id)
 }))
 

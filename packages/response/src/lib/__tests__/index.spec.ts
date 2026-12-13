@@ -6,6 +6,7 @@ describe('public exports', () => {
         expect(Object.keys(response).sort()).toEqual([
             'ApiResponse',
             'apiErrorHandler',
+            'apiHandler',
             'asyncValidatorHandler',
             'createHandler',
             'errorApiResponse',

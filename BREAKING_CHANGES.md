@@ -45,7 +45,7 @@ These apply to `@qnx/response`, `@qnx/errors` and `@qnx/client`.
 | --- | --- | --- |
 | Any Node.js version | Node.js 18 or later | Upgrade Node |
 | IIFE builds for `<script>` tags (`unpkg`, `jsdelivr`) | Removed | In a browser, load the ESM build from a CDN, such as `https://cdn.jsdelivr.net/npm/@qnx/client/+esm` |
-| TypeScript allowed `import response from '@qnx/response'` in ESM projects, which Node then rejected | Each build has its own declarations, so TypeScript reports it | Use named imports: `import { asyncValidatorHandler } from '@qnx/response'` |
+| TypeScript allowed `import response from '@qnx/response'` in ESM projects, which Node then rejected | Each build has its own declarations, so TypeScript reports it | Use named imports: `import { apiHandler } from '@qnx/response'` |
 | `@qnx/response` needed the `zod` 4 peer dependency | No `zod` dependency: any Standard Schema library works, including zod 3.24+ and 4, valibot and ArkType | Nothing, or remove `zod` if you only installed it for this package |
 | `@qnx/response` accepted `@qnx/errors` 0.8.8 or later | It needs `@qnx/errors` 1.0 | Upgrade both together |
 
@@ -101,7 +101,7 @@ TypeScript reports each of these. In JavaScript, a removed function is `undefine
 | `serverErrorApiResponse(res, error)` | `errorApiResponse(res, error)` |
 | `ApiResponseErrorsValue` | A plain object |
 | `errorFormatter` (express-validator) | `formatWith(({ msg }) => [msg])` |
-| `resourceRoute(router, controller)` | Register each route with `router.get(...)` and `asyncValidatorHandler` |
+| `resourceRoute(router, controller)` | Register each route with `router.get(...)` and `apiHandler` |
 | `.setError(message)` | `.setMessage(message)`. On an error response, `error` is always the same as `message` |
 | `.setServerError(error)` | `errorApiResponse(res, error)`, or throw it |
 
@@ -146,25 +146,27 @@ A 1.0 error body:
 
 ### New in 1.0
 
-**Schema validation in `asyncValidatorHandler`.** Pass schemas for `body`, `query` and `params` as the first argument, and your function runs only when they all pass:
+**`apiHandler`, a shorter name.** `asyncValidatorHandler` is now called `apiHandler`. The old name still works, with or without schemas, because it is the same function. It is deprecated, so editors strike it through. To switch, replace `asyncValidatorHandler` with `apiHandler` everywhere; nothing else changes, except that the errors thrown at startup for a mistake now say `apiHandler`.
+
+**Schema validation in `apiHandler`.** Pass schemas for `body`, `query` and `params` as the first argument, and your function runs only when they all pass:
 
 - It works with zod 3.24 or later, valibot, ArkType and any other [Standard Schema](https://standardschema.dev) library. `@qnx/response` doesn't depend on any of them.
 - Every part is checked before responding, so the client gets one 400 with the field errors of all three. Each field is keyed by its name, such as `email`. An error about a whole part, such as a missing body, is keyed `body`, `query` or `params`.
 - `req.body`, `req.query` and `req.params` are replaced with the schemas' output, so coercions and defaults apply, and TypeScript knows their types. This works with Express 5's read-only `req.query` too.
 - A schema key other than `body`, `query` or `params`, or a value that isn't a schema, throws when the route is registered, not on the first request. Since 1.0.0-beta.3, so does a schema that is `undefined`, such as `{ body: undefined }`, which skipped validation in earlier betas. Leave the key out instead.
-- Schemas are optional. `asyncValidatorHandler(async (req) => ...)` still works, and a ZodError thrown by `schema.parse()` in your function still sends a 400.
+- Schemas are optional. `apiHandler(async (req) => ...)` still works, and a ZodError thrown by `schema.parse()` in your function still sends a 400.
 
 ```ts
 import express from 'express'
 import { z } from 'zod'
-import { apiErrorHandler, asyncValidatorHandler } from '@qnx/response'
+import { apiErrorHandler, apiHandler } from '@qnx/response'
 
 const app = express()
 app.use(express.json())
 
 app.patch(
     '/teams/:teamId/users',
-    asyncValidatorHandler(
+    apiHandler(
         {
             params: z.object({ teamId: z.coerce.number().int() }),
             query: z.object({ notify: z.enum(['yes', 'no']).default('no') }),
@@ -196,13 +198,13 @@ app.use(apiErrorHandler)
 }
 ```
 
-**A context for handlers.** `createHandler({ context })` returns a version of `asyncValidatorHandler` whose functions receive what `context` returns, such as the signed-in user, as their second argument: `(req, ctx, res, next)`. `context` runs before validation, and what it throws is sent like any other error. `asyncValidatorHandler` itself is unchanged.
+**A context for handlers.** `createHandler({ context })` returns a version of `apiHandler` whose functions receive what `context` returns, such as the signed-in user, as their second argument: `(req, ctx, res, next)`. `context` runs before validation, and what it throws is sent like any other error. `apiHandler` itself is unchanged.
 
 ```ts
 import { UnauthenticatedUserError } from '@qnx/errors'
 import { createHandler } from '@qnx/response'
 
-export const authHandler = createHandler({
+export const handlerWithAuth = createHandler({
     context: (req) => {
         const userId = req.get('x-user-id')
         if (!userId) throw new UnauthenticatedUserError()
@@ -211,7 +213,7 @@ export const authHandler = createHandler({
 })
 
 // ctx is { userId: string }
-export const profile = authHandler((req, ctx) => ({ id: ctx.userId }))
+export const profile = handlerWithAuth((req, ctx) => ({ id: ctx.userId }))
 ```
 
 **Response options.** `setResponseOptions` replaces `setCallback`:
@@ -245,7 +247,7 @@ setResponseOptions({
 | --- | --- |
 | A wrapper around `asyncValidatorHandler` that hides unexpected errors or maps database errors | `setResponseOptions({ mapError, onServerError })`. Unexpected errors are hidden by default |
 | Your own `NotFoundError`, `ForbiddenError`, `ConflictError`, `TooManyRequestsError` | Import them from `@qnx/errors` |
-| `schema.parse(req.body)` inside the handler | `asyncValidatorHandler({ body: schema }, async (req) => ...)`, which validates `body`, `query` and `params` and types `req` |
+| `schema.parse(req.body)` inside the handler | `apiHandler({ body: schema }, async (req) => ...)`, which validates `body`, `query` and `params` and types `req` |
 | A route-not-found middleware | `app.use(notFoundHandler)` |
 | Your own error middleware for body-parser errors and `next(error)` | `app.use(apiErrorHandler)` |
 
@@ -257,7 +259,7 @@ import { z } from 'zod'
 import { NotFoundError } from '@qnx/errors'
 import {
     apiErrorHandler,
-    asyncValidatorHandler,
+    apiHandler,
     initializeApiResponse,
     notFoundHandler,
     setResponseOptions
@@ -274,7 +276,7 @@ app.use(express.json())
 
 app.get(
     '/users/:id',
-    asyncValidatorHandler({ params: z.object({ id: z.coerce.number().int() }) }, async (req) => {
+    apiHandler({ params: z.object({ id: z.coerce.number().int() }) }, async (req) => {
         const user = users.get(req.params.id)
         if (!user) throw new NotFoundError('User not found.')
         return user
@@ -283,7 +285,7 @@ app.get(
 
 app.post(
     '/users',
-    asyncValidatorHandler({ body: z.object({ email: z.email() }) }, async (req) => {
+    apiHandler({ body: z.object({ email: z.email() }) }, async (req) => {
         const user = { id: users.size + 1, email: req.body.email }
         users.set(user.id, user)
         return initializeApiResponse().setStatusCode(201).setData(user).setMessage('User created.')

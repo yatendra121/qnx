@@ -2,8 +2,10 @@ import express from 'express'
 import type { NextFunction, Request, Response } from 'express'
 import request from 'supertest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
 import { ApiError, UnauthenticatedUserError } from '@qnx/errors'
 import {
+    apiHandler,
     asyncValidatorHandler,
     initializeApiResponse,
     notFoundHandler,
@@ -20,13 +22,13 @@ function jsonApp() {
 
 afterEach(() => setResponseOptions({ onServerError: null }))
 
-describe('asyncValidatorHandler chain control', () => {
+describe('apiHandler chain control', () => {
     it('does not advance the chain twice when the function calls next() itself', async () => {
         const order: string[] = []
         const app = jsonApp()
         app.get(
             '/guarded',
-            asyncValidatorHandler(async (_req, _res, next) => {
+            apiHandler(async (_req, _res, next) => {
                 order.push('wrapped')
                 next()
             }),
@@ -54,7 +56,7 @@ describe('asyncValidatorHandler chain control', () => {
         const app = jsonApp()
         app.get(
             '/',
-            asyncValidatorHandler(async (_req, _res, next) => {
+            apiHandler(async (_req, _res, next) => {
                 next()
                 next()
             }),
@@ -69,7 +71,7 @@ describe('asyncValidatorHandler chain control', () => {
         const app = jsonApp()
         app.get(
             '/',
-            asyncValidatorHandler(async (_req, _res, next) => next(new Error('forwarded')))
+            apiHandler(async (_req, _res, next) => next(new Error('forwarded')))
         )
         // eslint-disable-next-line @typescript-eslint/no-unused-vars -- Express needs all four parameters
         app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
@@ -87,7 +89,7 @@ describe('asyncValidatorHandler chain control', () => {
         const app = jsonApp()
         app.delete(
             '/',
-            asyncValidatorHandler(async () => {
+            apiHandler(async () => {
                 await Promise.resolve()
             }),
             later
@@ -105,7 +107,7 @@ describe('asyncValidatorHandler chain control', () => {
         it('continues the chain when the function returns nothing', async () => {
             const app = jsonApp()
             app.use(
-                asyncValidatorHandler(async (_req, res) => {
+                apiHandler(async (_req, res) => {
                     res.locals.user = 'ada'
                 })
             )
@@ -121,7 +123,7 @@ describe('asyncValidatorHandler chain control', () => {
             const later = vi.fn((_req: Request, res: Response) => void res.json({}))
             const app = jsonApp()
             app.use(
-                asyncValidatorHandler(async () => {
+                apiHandler(async () => {
                     throw new UnauthenticatedUserError()
                 })
             )
@@ -138,7 +140,7 @@ describe('asyncValidatorHandler chain control', () => {
             const app = jsonApp()
             app.use(
                 '/maintenance',
-                asyncValidatorHandler(async () => ({ down: true }))
+                apiHandler(async () => ({ down: true }))
             )
             app.get('/maintenance', later)
 
@@ -150,7 +152,7 @@ describe('asyncValidatorHandler chain control', () => {
             const later = vi.fn((_req: Request, res: Response) => void res.json({ later: true }))
             const app = jsonApp()
             app.use(
-                asyncValidatorHandler(async (_req, res) => {
+                apiHandler(async (_req, res) => {
                     res.json({ early: true })
                 })
             )
@@ -165,7 +167,7 @@ describe('asyncValidatorHandler chain control', () => {
         const app = jsonApp()
         app.get(
             '/',
-            asyncValidatorHandler(async (_req, _res, next) => {
+            apiHandler(async (_req, _res, next) => {
                 next()
             }),
             (_req, res) => void res.json({ reached: true })
@@ -178,7 +180,7 @@ describe('asyncValidatorHandler chain control', () => {
         const app = jsonApp()
         app.get(
             '/',
-            asyncValidatorHandler(() => ({ ok: true }))
+            apiHandler(() => ({ ok: true }))
         )
 
         expect((await request(app).get('/')).body).toEqual({ data: { ok: true } })
@@ -192,7 +194,7 @@ describe('asyncValidatorHandler chain control', () => {
         const app = jsonApp()
         app.get(
             '/',
-            asyncValidatorHandler(async (_req, res) => {
+            apiHandler(async (_req, res) => {
                 res.json({ sent: true })
             })
         )
@@ -210,7 +212,7 @@ describe('asyncValidatorHandler chain control', () => {
         const app = jsonApp()
         app.get(
             '/',
-            asyncValidatorHandler(async (_req, res) => res.status(201).json({ raw: true }))
+            apiHandler(async (_req, res) => res.status(201).json({ raw: true }))
         )
 
         const response = await request(app).get('/')
@@ -225,7 +227,7 @@ describe('responses in a real Express app', () => {
         const app = jsonApp()
         app.post(
             '/users',
-            asyncValidatorHandler(async (_req, res) => {
+            apiHandler(async (_req, res) => {
                 res.setHeader('Location', '/users/1')
                 return initializeApiResponse().setStatusCode(201).setData({ id: 1 })
             })
@@ -243,9 +245,7 @@ describe('responses in a real Express app', () => {
         const app = jsonApp()
         app.get(
             '/',
-            asyncValidatorHandler(() =>
-                initializeApiResponse().setMessage('Slow down.').setStatusCode(429)
-            )
+            apiHandler(() => initializeApiResponse().setMessage('Slow down.').setStatusCode(429))
         )
 
         expect((await request(app).get('/')).body).toEqual({
@@ -256,7 +256,7 @@ describe('responses in a real Express app', () => {
     })
 })
 
-describe('asyncValidatorHandler with unusual thrown values', () => {
+describe('apiHandler with unusual thrown values', () => {
     // These tests read serverError, which is only sent when exposed.
     beforeEach(() => setResponseOptions({ exposeServerError: true }))
     afterEach(() => setResponseOptions({ exposeServerError: false }))
@@ -268,7 +268,7 @@ describe('asyncValidatorHandler with unusual thrown values', () => {
         ['a number', () => Promise.reject(42)]
     ])('answers 500 when the function rejects with %s', async (_label, func) => {
         const app = jsonApp()
-        app.get('/', asyncValidatorHandler(func))
+        app.get('/', apiHandler(func))
         // Express 4 ignores the promise a handler returns, so a rejection here would be
         // unhandled there. This middleware proves the handler never rejects into Express.
         // eslint-disable-next-line @typescript-eslint/no-unused-vars -- Express needs all four parameters
@@ -288,7 +288,7 @@ describe('asyncValidatorHandler with unusual thrown values', () => {
         const app = jsonApp()
         app.get(
             '/',
-            asyncValidatorHandler(() => Promise.reject('boom'))
+            apiHandler(() => Promise.reject('boom'))
         )
 
         expect((await request(app).get('/')).body.serverError).toEqual({ message: 'boom' })
@@ -306,7 +306,7 @@ describe('asyncValidatorHandler with unusual thrown values', () => {
             const app = jsonApp()
             app.get(
                 '/',
-                asyncValidatorHandler(() => Promise.reject(value))
+                apiHandler(() => Promise.reject(value))
             )
 
             await request(app).get('/')
@@ -325,7 +325,7 @@ describe('asyncValidatorHandler with unusual thrown values', () => {
         const app = jsonApp()
         app.get(
             '/',
-            asyncValidatorHandler(() => Promise.reject(thrown))
+            apiHandler(() => Promise.reject(thrown))
         )
 
         await request(app).get('/')
@@ -344,7 +344,7 @@ describe('asyncValidatorHandler with unusual thrown values', () => {
         const app = jsonApp()
         app.get(
             '/',
-            asyncValidatorHandler(() => Promise.reject(error))
+            apiHandler(() => Promise.reject(error))
         )
 
         await request(app).get('/')
@@ -357,7 +357,7 @@ describe('asyncValidatorHandler with unusual thrown values', () => {
         const app = jsonApp()
         app.get(
             '/',
-            asyncValidatorHandler(() => Promise.reject(new TypeError('bad')))
+            apiHandler(() => Promise.reject(new TypeError('bad')))
         )
 
         const { serverError } = (await request(app).get('/')).body
@@ -367,7 +367,7 @@ describe('asyncValidatorHandler with unusual thrown values', () => {
     })
 })
 
-describe('asyncValidatorHandler when the error response cannot be sent', () => {
+describe('apiHandler when the error response cannot be sent', () => {
     it('passes the failure to next() instead of rejecting (Express 4 would crash)', async () => {
         const next = vi.fn()
         const res = {
@@ -376,7 +376,7 @@ describe('asyncValidatorHandler when the error response cannot be sent', () => {
                 throw new RangeError('Invalid status code: 1001')
             }
         } as unknown as Response
-        const handler = asyncValidatorHandler(async () => {
+        const handler = apiHandler(async () => {
             throw new ApiError('Conflict', { status: 409 })
         })
 
@@ -397,7 +397,7 @@ describe('asyncValidatorHandler when the error response cannot be sent', () => {
         })
         app.get(
             '/',
-            asyncValidatorHandler(async () => {
+            apiHandler(async () => {
                 throw new ApiError('Conflict', { status: 409 })
             })
         )
@@ -422,7 +422,7 @@ describe('asyncValidatorHandler when the error response cannot be sent', () => {
                 throw new RangeError('Invalid status code')
             }
         } as unknown as Response
-        const handler = asyncValidatorHandler(async (_req, _res, innerNext) => {
+        const handler = apiHandler(async (_req, _res, innerNext) => {
             innerNext()
             throw new ApiError('Conflict', { status: 409 })
         })
@@ -434,14 +434,14 @@ describe('asyncValidatorHandler when the error response cannot be sent', () => {
     })
 })
 
-describe('asyncValidatorHandler response lifecycle', () => {
+describe('apiHandler response lifecycle', () => {
     const tick = () => sleep(0)
 
     it('removes the content headers of the intended response from an error response', async () => {
         const app = express()
         app.get(
             '/report.csv',
-            asyncValidatorHandler(async (_req, res) => {
+            apiHandler(async (_req, res) => {
                 res.type('csv')
                 res.set({
                     'Content-Disposition': 'attachment; filename=report.csv',
@@ -473,7 +473,7 @@ describe('asyncValidatorHandler response lifecycle', () => {
         const app = express()
         app.get(
             '/',
-            asyncValidatorHandler(async (_req, res) => {
+            apiHandler(async (_req, res) => {
                 res.json({ saved: true })
                 throw new ApiError('Too late.', { status: 409 })
             })
@@ -492,7 +492,7 @@ describe('asyncValidatorHandler response lifecycle', () => {
         const app = express()
         app.get(
             '/',
-            asyncValidatorHandler(async (_req, res) => {
+            apiHandler(async (_req, res) => {
                 res.write('[1,')
                 throw new Error('stream failed')
             })
@@ -518,7 +518,7 @@ describe('asyncValidatorHandler response lifecycle', () => {
         const app = express()
         app.get(
             '/',
-            asyncValidatorHandler(async (_req, _res, next) => {
+            apiHandler(async (_req, _res, next) => {
                 next()
                 await sleep(5)
                 throw new Error('audit failed')
@@ -539,7 +539,7 @@ describe('asyncValidatorHandler response lifecycle', () => {
         const app = express()
         app.get(
             '/',
-            asyncValidatorHandler(async (_req, _res, next) => {
+            apiHandler(async (_req, _res, next) => {
                 next()
                 return { from: 'wrapped' }
             }),
@@ -558,7 +558,7 @@ describe('asyncValidatorHandler response lifecycle', () => {
         const app = express()
         app.get(
             '/',
-            asyncValidatorHandler(async () => ({ total: 10n }))
+            apiHandler(async () => ({ total: 10n }))
         )
 
         const response = await request(app).get('/')
@@ -570,7 +570,7 @@ describe('asyncValidatorHandler response lifecycle', () => {
     })
 })
 
-describe('asyncValidatorHandler with hostile thrown values', () => {
+describe('apiHandler with hostile thrown values', () => {
     it.each([
         ['an object without a prototype', () => Object.create(null)],
         [
@@ -598,7 +598,7 @@ describe('asyncValidatorHandler with hostile thrown values', () => {
         const app = express()
         app.get(
             '/',
-            asyncValidatorHandler(async () => {
+            apiHandler(async () => {
                 throw makeValue()
             })
         )
@@ -613,24 +613,49 @@ describe('asyncValidatorHandler with hostile thrown values', () => {
     })
 })
 
-describe('asyncValidatorHandler registration', () => {
+describe('asyncValidatorHandler, the deprecated name', () => {
+    it('is apiHandler itself, so every test of one covers the other', () => {
+        expect(asyncValidatorHandler).toBe(apiHandler)
+    })
+
+    it('still works with and without schemas', async () => {
+        const app = express()
+        app.get(
+            '/plain',
+            asyncValidatorHandler(async () => ({ ok: true }))
+        )
+        app.get(
+            '/items/:id',
+            asyncValidatorHandler(
+                { params: z.object({ id: z.coerce.number() }) },
+                async (req) => req.params.id
+            )
+        )
+
+        expect((await request(app).get('/plain')).body).toEqual({ data: { ok: true } })
+        expect((await request(app).get('/items/7')).body).toEqual({ data: 7 })
+        expect((await request(app).get('/items/x')).status).toBe(400)
+    })
+})
+
+describe('apiHandler registration', () => {
     it('rejects a schema that is not a Standard Schema when the route is registered', () => {
-        expect(() => asyncValidatorHandler({ body: {} as never }, async () => 1)).toThrow(
+        expect(() => apiHandler({ body: {} as never }, async () => 1)).toThrow(
             /body schema isn't a Standard Schema/
         )
     })
 
     it('rejects a key other than body, query and params, which would skip validation', () => {
-        expect(() =>
-            asyncValidatorHandler({ headers: { '~standard': {} } } as never, async () => 1)
-        ).toThrow(/only body, query and params, not "headers"/)
+        expect(() => apiHandler({ headers: { '~standard': {} } } as never, async () => 1)).toThrow(
+            /only body, query and params, not "headers"/
+        )
     })
 
     // TypeScript allows this one, also when a circular import makes the schema undefined.
     it.each(['body', 'query', 'params'])(
         'rejects an undefined %s schema, which would skip validation',
         (part) => {
-            expect(() => asyncValidatorHandler({ [part]: undefined }, async () => 1)).toThrow(
+            expect(() => apiHandler({ [part]: undefined }, async () => 1)).toThrow(
                 new TypeError(
                     `The ${part} schema is undefined. Check for a circular import, or leave out "${part}" if it needs no validation.`
                 )
@@ -643,17 +668,17 @@ describe('asyncValidatorHandler registration', () => {
         ['null schemas', [null, () => 1]],
         ['schemas after the function', [() => 1, {}]]
     ])('rejects %s, which would skip validation', (_label, args) => {
-        expect(() => (asyncValidatorHandler as (...args: unknown[]) => unknown)(...args)).toThrow(
+        expect(() => (apiHandler as (...args: unknown[]) => unknown)(...args)).toThrow(
             new TypeError(
-                'asyncValidatorHandler takes (handler) or (schemas, handler), with schemas such as { body: schema }.'
+                'apiHandler takes (handler) or (schemas, handler), with schemas such as { body: schema }.'
             )
         )
     })
 
     it('accepts schemas without any part, and a list of functions passed to map', () => {
-        expect(asyncValidatorHandler({}, async () => 1)).toBeTypeOf('function')
+        expect(apiHandler({}, async () => 1)).toBeTypeOf('function')
         // map also passes the index and the array.
         const functions: Array<() => unknown> = [() => 1, () => 2]
-        expect(functions.map(asyncValidatorHandler as never)).toHaveLength(2)
+        expect(functions.map(apiHandler as never)).toHaveLength(2)
     })
 })

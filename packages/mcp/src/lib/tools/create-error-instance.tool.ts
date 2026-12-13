@@ -18,7 +18,7 @@ It has no dependencies. Use it with \`@qnx/response\` 1.x, which needs \`@qnx/er
 
     'http-responses': `## What Each Class Sends
 
-The response \`asyncValidatorHandler\` sends when you throw each class:
+The response \`apiHandler\` sends when you throw each class:
 
 | You throw | Status | Body | Does your message reach the client? |
 | --- | --- | --- | --- |

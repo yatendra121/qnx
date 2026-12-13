@@ -22,7 +22,7 @@ export function registerFormatErrorTool(server: McpServer) {
         {
             ...readOnlyTool('Preview an error class'),
             description: [
-                'Instantiate a real @qnx/errors class and return its status, message, errors and code, plus the HTTP response asyncValidatorHandler sends for it.',
+                'Instantiate a real @qnx/errors class and return its status, message, errors and code, plus the HTTP response apiHandler sends for it.',
                 '',
                 'Required params per errorClass:',
                 '  ApiError                 → message + statusCode, fields optional',

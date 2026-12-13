@@ -7,7 +7,7 @@ import { ApiError, InvalidValueError, UnauthenticatedUserError, ValidationError 
 import type { FieldErrors } from '@qnx/errors'
 import {
     apiErrorHandler,
-    asyncValidatorHandler,
+    apiHandler,
     errorApiResponse,
     initializeApiResponse,
     notFoundHandler,
@@ -39,35 +39,35 @@ setResponseOptions({
 
 app.get(
     '/',
-    asyncValidatorHandler(async () => {
+    apiHandler(async () => {
         return { message: 'Server is running!' }
     })
 )
 
 app.get(
     '/object',
-    asyncValidatorHandler(async () => {
+    apiHandler(async () => {
         return { message: 'Welcome to app!' }
     })
 )
 
 app.get(
     '/string',
-    asyncValidatorHandler(async () => {
+    apiHandler(async () => {
         return 'this is string!'
     })
 )
 
 app.get(
     '/additional-data',
-    asyncValidatorHandler(async () => {
+    apiHandler(async () => {
         return ApiResponse.getInstance().setAdditional({ foo: 'additional', test: 'ok' })
     })
 )
 
 app.get(
     '/additional-data-with-data',
-    asyncValidatorHandler(async () => {
+    apiHandler(async () => {
         return ApiResponse.getInstance()
             .setData({ foo: 'bar' })
             .setAdditional({ test: 'ok' })
@@ -76,15 +76,15 @@ app.get(
 
 app.get(
     '/invalid-value',
-    asyncValidatorHandler(async (_req, res) => {
-        // Sending an error without throwing, as code outside asyncValidatorHandler does.
+    apiHandler(async (_req, res) => {
+        // Sending an error without throwing, as code outside apiHandler does.
         return errorApiResponse(res, new InvalidValueError('Foo is required.', { key: 'foo' }))
     })
 )
 
 app.get(
     '/invalid-api',
-    asyncValidatorHandler(async (_req, res) => {
+    apiHandler(async (_req, res) => {
         const errors: FieldErrors = { foo: 'Foo is required.', bar: 'Bar is required.' }
         return errorApiResponse(res, new ValidationError('Foo is required.', { errors }))
     })
@@ -92,7 +92,7 @@ app.get(
 
 app.get(
     '/validation-error',
-    asyncValidatorHandler(() => {
+    apiHandler(() => {
         const errors: Record<string, string[]> = {}
         ;(errors['foo'] ??= []).push('Foo is required.')
         ;(errors['bar'] ??= []).push('Bar is required.')
@@ -104,14 +104,14 @@ app.get(
 
 app.get(
     '/invalid-value-validation-error',
-    asyncValidatorHandler(async () => {
+    apiHandler(async () => {
         throw new InvalidValueError('Foo is required.', { key: 'foo' })
     })
 )
 
 app.get(
     '/double-send',
-    asyncValidatorHandler(async (_req, res) => {
+    apiHandler(async (_req, res) => {
         // Intentionally missing `return` — the handler keeps running after the
         // response is sent and the headersSent guard must swallow the second send.
         errorApiResponse(res, new InvalidValueError('Foo is required.', { key: 'foo' }))
@@ -121,14 +121,14 @@ app.get(
 
 app.get(
     '/api-error',
-    asyncValidatorHandler(async () => {
+    apiHandler(async () => {
         throw new ApiError('Conflict detected.', { status: 409 })
     })
 )
 
 app.get(
     '/zod-foreign-error',
-    asyncValidatorHandler(async () => {
+    apiHandler(async () => {
         // Simulates a ZodError thrown by a different zod module instance
         // (e.g. zod v3 or a duplicated install), where instanceof would fail.
         const error = new Error('Email is required.')
@@ -140,7 +140,7 @@ app.get(
 
 app.post(
     '/zod-validation-error',
-    asyncValidatorHandler(async (req) => {
+    apiHandler(async (req) => {
         const UserSchema = z.object({
             name: z.string(),
             email: z.string()
@@ -154,7 +154,7 @@ app.post(
 
 app.post(
     '/zod-validation-error/array',
-    asyncValidatorHandler(async (req) => {
+    apiHandler(async (req) => {
         const UserSchema = z.object({
             addresses: z.array(z.string()),
             posts: z.array(
@@ -173,7 +173,7 @@ app.post(
 
 app.post(
     '/zod-mini-validation-error',
-    asyncValidatorHandler(async (req) => {
+    apiHandler(async (req) => {
         // zod-mini errors carry name '$ZodError' instead of 'ZodError'
         const UserSchema = zm.object({
             email: zm.string()
@@ -187,35 +187,35 @@ app.post(
 
 app.get(
     '/change-status-code',
-    asyncValidatorHandler(async () => {
+    apiHandler(async () => {
         return ApiResponse.getInstance().setStatusCode(400).setMessage('this is string!')
     })
 )
 
 app.get(
     '/unauthenticated',
-    asyncValidatorHandler(async () => {
+    apiHandler(async () => {
         return initializeApiResponse().setStatusCode(500)
     })
 )
 
 app.get(
     '/unauthenticated-error',
-    asyncValidatorHandler(async () => {
+    apiHandler(async () => {
         throw new UnauthenticatedUserError()
     })
 )
 
 app.get(
     '/generate-log',
-    asyncValidatorHandler(async () => {
+    apiHandler(async () => {
         throw new Error('Logger testing.')
     })
 )
 app.post(
     '/users',
     // Validates the body before the function runs; req.body is typed from the schema.
-    asyncValidatorHandler(
+    apiHandler(
         { body: z.object({ name: z.string(), email: z.email() }) },
         async (req) => {
             return initializeApiResponse()
@@ -228,7 +228,7 @@ app.post(
 
 app.delete(
     '/users/:id',
-    asyncValidatorHandler(async () => {
+    apiHandler(async () => {
         // Returning nothing from a route sends 204 No Content.
     })
 )
@@ -236,25 +236,25 @@ app.delete(
 // Middleware mounted with use() continues to the routes below when it returns nothing.
 const account = express.Router()
 account.use(
-    asyncValidatorHandler(async (req, res) => {
+    apiHandler(async (req, res) => {
         if (req.get('authorization') !== 'Bearer test') throw new UnauthenticatedUserError()
         res.locals['user'] = 'test'
     })
 )
-account.get('/me', asyncValidatorHandler(async (_req, res) => ({ user: res.locals['user'] }))
+account.get('/me', apiHandler(async (_req, res) => ({ user: res.locals['user'] }))
 )
 app.use('/account', account)
 
 app.get(
     '/generate-token',
-    asyncValidatorHandler(async () => {
+    apiHandler(async () => {
         return await generateAuthToken('12345')
     })
 )
 
 app.get(
     '/generate-token-value',
-    asyncValidatorHandler(async () => {
+    apiHandler(async () => {
         const data = await generateAuthToken('This is token value!')
         const val = await decryptAuthToken(data.token)
         return { data, val }

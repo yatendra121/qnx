@@ -26,7 +26,7 @@ const packageTools: Record<string, { title: string; tools: ToolRow[] }> = {
         tools: [
             ['get-response-docs', 'Handler setup, return values, success, validation, Zod, server errors, resource routes, API reference'],
             ['build-api-response', 'Run the real code: see the HTTP status, response body, and the function that produces it'],
-            ['transform-to-async-handler', 'Migrate your Express route to asyncValidatorHandler, keeping its status codes']
+            ['transform-to-async-handler', 'Migrate your Express route to apiHandler, keeping its status codes']
         ]
     },
     client: {

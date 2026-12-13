@@ -5,7 +5,7 @@ import express from 'express'
 import { NotFoundError } from '@qnx/errors'
 import {
     apiErrorHandler,
-    asyncValidatorHandler,
+    apiHandler,
     notFoundHandler,
     setResponseOptions
 } from '@qnx/response'
@@ -52,7 +52,7 @@ beforeAll(async () => {
     })
     app.get(
         '/orders/:id',
-        asyncValidatorHandler(async (req) => {
+        apiHandler(async (req) => {
             logger.info('Loading order')
             if (req.params.id === '0') throw new NotFoundError('No such order.')
             await new Promise((resolve) => setTimeout(resolve, 1))
@@ -62,14 +62,14 @@ beforeAll(async () => {
     )
     app.post(
         '/login',
-        asyncValidatorHandler(async (req) => {
+        apiHandler(async (req) => {
             logger.info({ body: req.body }, 'Login attempt')
             return { ok: true }
         })
     )
     app.get(
         '/fail',
-        asyncValidatorHandler(async () => {
+        apiHandler(async () => {
             throw new Error('db down', { cause: new Error('ECONNREFUSED') })
         })
     )

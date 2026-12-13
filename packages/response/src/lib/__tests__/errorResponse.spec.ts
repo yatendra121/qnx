@@ -11,12 +11,7 @@ import {
     UnauthenticatedUserError,
     ValidationError
 } from '@qnx/errors'
-import {
-    errorApiResponse,
-    asyncValidatorHandler,
-    apiErrorHandler,
-    setResponseOptions
-} from '@qnx/response'
+import { errorApiResponse, apiHandler, apiErrorHandler, setResponseOptions } from '@qnx/response'
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -47,7 +42,7 @@ function appThrowing(error: () => unknown) {
     app.use(express.json({ limit: '50b' }))
     app.all(
         '/',
-        asyncValidatorHandler(async () => {
+        apiHandler(async () => {
             throw error()
         })
     )
@@ -676,13 +671,13 @@ describe('onServerError', () => {
         expect(escaped).not.toHaveBeenCalled()
     })
 
-    it('runs for errors thrown inside asyncValidatorHandler', async () => {
+    it('runs for errors thrown inside apiHandler', async () => {
         const onServerError = vi.fn()
         setResponseOptions({ onServerError })
         const app = express()
         app.get(
             '/',
-            asyncValidatorHandler(async () => {
+            apiHandler(async () => {
                 throw new Error('boom')
             })
         )
@@ -697,7 +692,7 @@ describe('zod errors keyed by request data', () => {
     const app = jsonApp()
     app.post(
         '/record',
-        asyncValidatorHandler(async (req) => z.record(z.string(), z.number()).parse(req.body))
+        apiHandler(async (req) => z.record(z.string(), z.number()).parse(req.body))
     )
 
     // JSON.stringify would drop none of these, and each one exists on Object.prototype.
@@ -803,7 +798,7 @@ describe('error edge cases', () => {
         const app = express()
         app.get(
             '/',
-            asyncValidatorHandler(async () => ({ id: 1n }))
+            apiHandler(async () => ({ id: 1n }))
         )
 
         const response = await request(app).get('/')

@@ -299,17 +299,17 @@ try {
 
 ### Using with `@qnx/response`
 
-[`@qnx/response`](https://github.com/yatendra121/qnx/tree/main/packages/response) sends these errors for you. Throw them inside `asyncValidatorHandler`, and register its two middlewares once:
+[`@qnx/response`](https://github.com/yatendra121/qnx/tree/main/packages/response) sends these errors for you. Throw them inside `apiHandler`, and register its two middlewares once:
 
 ```ts
 import express from 'express'
-import { apiErrorHandler, asyncValidatorHandler, notFoundHandler } from '@qnx/response'
+import { apiErrorHandler, apiHandler, notFoundHandler } from '@qnx/response'
 import { getUser } from './services/users'
 
 const app = express()
 app.use(express.json())
 
-app.get('/users/:id', asyncValidatorHandler(async (req) => {
+app.get('/users/:id', apiHandler(async (req) => {
   return getUser(Number(req.params.id)) // NotFoundError → 404, no try/catch
 }))
 

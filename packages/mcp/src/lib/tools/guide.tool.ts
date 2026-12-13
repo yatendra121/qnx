@@ -27,7 +27,7 @@ npm install @qnx/response @qnx/errors express zod@4
 \`\`\`ts
 import express from 'express'
 import { z } from 'zod'
-import { apiErrorHandler, asyncValidatorHandler, initializeApiResponse, notFoundHandler } from '@qnx/response'
+import { apiErrorHandler, apiHandler, initializeApiResponse, notFoundHandler } from '@qnx/response'
 import { NotFoundError } from '@qnx/errors'
 
 const app = express()
@@ -44,19 +44,19 @@ const findItem = (id: number) => {
 }
 
 const router = express.Router()
-router.get('/', asyncValidatorHandler(async () => [...items.values()]))
-router.get('/:id', asyncValidatorHandler({ params: itemParams }, async (req) => findItem(req.params.id)))
-router.post('/', asyncValidatorHandler({ body: itemBody }, async (req) => {
+router.get('/', apiHandler(async () => [...items.values()]))
+router.get('/:id', apiHandler({ params: itemParams }, async (req) => findItem(req.params.id)))
+router.post('/', apiHandler({ body: itemBody }, async (req) => {
     const item = { id: items.size + 1, ...req.body }
     items.set(item.id, item)
     return initializeApiResponse().setStatusCode(201).setData(item).setMessage('Created.')
 }))
-router.put('/:id', asyncValidatorHandler({ params: itemParams, body: itemBody }, async (req) => {
+router.put('/:id', apiHandler({ params: itemParams, body: itemBody }, async (req) => {
     const item = { ...findItem(req.params.id), ...req.body }
     items.set(item.id, item)
     return initializeApiResponse().setData(item).setMessage('Updated.')
 }))
-router.delete('/:id', asyncValidatorHandler({ params: itemParams }, async (req) => {
+router.delete('/:id', apiHandler({ params: itemParams }, async (req) => {
     items.delete(findItem(req.params.id).id)
     // Returning nothing sends 204 No Content
 }))
@@ -130,7 +130,7 @@ Uses \`@qnx/crypto\` for tokens. First generate your keys: see get-crypto-docs w
 import express from 'express'
 import { decryptAuthToken, generateAuthToken } from '@qnx/crypto'
 import { UnauthenticatedUserError } from '@qnx/errors'
-import { asyncValidatorHandler, initializeApiResponse } from '@qnx/response'
+import { apiHandler, initializeApiResponse } from '@qnx/response'
 
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000
 
@@ -157,7 +157,7 @@ async function requireSession(req: express.Request) {
 
 const router = express.Router()
 
-router.post('/login', asyncValidatorHandler(async (req) => {
+router.post('/login', apiHandler(async (req) => {
     // Replace with your own password check. Throw UnauthenticatedUserError if it fails.
     const user = await checkCredentials(req.body)
 
@@ -166,12 +166,12 @@ router.post('/login', asyncValidatorHandler(async (req) => {
     return initializeApiResponse().setData({ token }).setMessage('Logged in.')
 }))
 
-router.get('/me', asyncValidatorHandler(async (req) => {
+router.get('/me', apiHandler(async (req) => {
     const { userId } = await requireSession(req)
     return { userId }
 }))
 
-router.post('/logout', asyncValidatorHandler(async (req) => {
+router.post('/logout', apiHandler(async (req) => {
     const { jti } = await requireSession(req)
     sessions.delete(jti)
     return initializeApiResponse().setMessage('Logged out.')

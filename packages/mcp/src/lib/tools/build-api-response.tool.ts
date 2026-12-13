@@ -26,26 +26,26 @@ return { id: 1, name: 'Item' }`,
         imports: ['initializeApiResponse', 'ApiResponse']
     },
     'validation-error': {
-        functions: ['throw ValidationError (recommended)', 'errorApiResponse (outside asyncValidatorHandler)'],
-        example: `// ✅ Recommended — throw from anywhere inside asyncValidatorHandler
+        functions: ['throw ValidationError (recommended)', 'errorApiResponse (outside apiHandler)'],
+        example: `// ✅ Recommended — throw from anywhere inside apiHandler
 import { ValidationError } from '@qnx/errors'
 const errors = { email: 'Email is required.', name: 'Name is required.' }
 throw new ValidationError('Validation failed', { errors })
 
-// Outside asyncValidatorHandler, in plain Express middleware (requires res)
+// Outside apiHandler, in plain Express middleware (requires res)
 return errorApiResponse(res, new ValidationError('Validation failed', { errors }))`,
         imports: ['ValidationError from @qnx/errors', 'errorApiResponse from @qnx/response']
     },
     'invalid-value': {
         functions: ['throw InvalidValueError'],
-        example: `// ✅ Recommended — throw from anywhere inside asyncValidatorHandler
+        example: `// ✅ Recommended — throw from anywhere inside apiHandler
 import { InvalidValueError } from '@qnx/errors'
 throw new InvalidValueError('Email is required.', { key: 'email' })`,
         imports: ['InvalidValueError from @qnx/errors']
     },
     'custom-error': {
         functions: ['throw ApiError'],
-        example: `// Throw from anywhere inside asyncValidatorHandler — responds with the given status code
+        example: `// Throw from anywhere inside apiHandler — responds with the given status code
 import { ApiError } from '@qnx/errors'
 throw new ApiError('Conflict detected.', { status: 409 })
 
@@ -69,21 +69,21 @@ class PaymentRequiredError extends ApiError {
         imports: ['ApiError from @qnx/errors']
     },
     unauthenticated: {
-        functions: ['throw UnauthenticatedUserError (recommended)', 'errorApiResponse (outside asyncValidatorHandler)'],
-        example: `// ✅ Recommended — throw from anywhere inside asyncValidatorHandler.
+        functions: ['throw UnauthenticatedUserError (recommended)', 'errorApiResponse (outside apiHandler)'],
+        example: `// ✅ Recommended — throw from anywhere inside apiHandler.
 // The body is { message: 'Session expired', error: 'Session expired', errorCode: 'unauthenticated' }.
 import { UnauthenticatedUserError } from '@qnx/errors'
 throw new UnauthenticatedUserError('Session expired')
 
-// Outside asyncValidatorHandler, in plain Express middleware (requires res).
+// Outside apiHandler, in plain Express middleware (requires res).
 return errorApiResponse(res, new UnauthenticatedUserError())`,
         imports: ['UnauthenticatedUserError from @qnx/errors',
             'errorApiResponse from @qnx/response'
         ]
     },
     'server-error': {
-        functions: ['throw Error (unexpected errors)', 'throw ServerError (a message you choose)', 'errorApiResponse (outside asyncValidatorHandler)'],
-        example: `// Any unexpected error thrown inside asyncValidatorHandler responds
+        functions: ['throw Error (unexpected errors)', 'throw ServerError (a message you choose)', 'errorApiResponse (outside apiHandler)'],
+        example: `// Any unexpected error thrown inside apiHandler responds
 // 500 { message: 'Something went wrong. Please try again.', error: '...', errorCode: 'server_error' }
 // and is passed to onServerError. Log it, and convert database errors in one place:
 setResponseOptions({ mapError: mapDatabaseError, onServerError: (error, req) => logger.error(error) })

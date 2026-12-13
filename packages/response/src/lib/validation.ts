@@ -33,7 +33,7 @@ type InferOutput<Schema extends StandardSchemaV1> = Schema['~standard']['types']
     ? Output
     : unknown
 
-/** Schemas for the parts of a request that `asyncValidatorHandler` validates before your function runs. */
+/** Schemas for the parts of a request that `apiHandler` validates before your function runs. */
 export interface RequestSchemas {
     body?: StandardSchemaV1
     query?: StandardSchemaV1

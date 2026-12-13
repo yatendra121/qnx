@@ -8,6 +8,7 @@ import type { ApiErrorJSON, FieldErrors } from '@qnx/errors'
 import {
   ApiResponse,
   apiErrorHandler,
+  apiHandler,
   asyncValidatorHandler,
   createHandler,
   errorApiResponse,
@@ -40,7 +41,7 @@ app.use(notFoundHandler)
 app.use(apiErrorHandler)
 
 // Schemas type the validated request.
-const handler = asyncValidatorHandler(
+const handler = apiHandler(
   {
     body: z.object({ email: z.email(), age: z.coerce.number() }),
     params: z.object({ id: z.uuid() })
@@ -56,10 +57,16 @@ const handler = asyncValidatorHandler(
 expectTypeOf(handler).toEqualTypeOf<AsyncHandler>()
 app.post('/users/:id', handler)
 
+// The deprecated name is the same function, with the same types.
+expectTypeOf(asyncValidatorHandler).toEqualTypeOf<typeof apiHandler>()
+asyncValidatorHandler({ params: z.object({ id: z.coerce.number() }) }, async (req) => {
+  expectTypeOf(req.params).toEqualTypeOf<{ id: number }>()
+})
+
 // Without schemas, the request is Express's.
 app.get(
   '/',
-  asyncValidatorHandler(async (req) => {
+  apiHandler(async (req) => {
     expectTypeOf(req).toEqualTypeOf<Request>()
     throw new NotFoundError()
   })
@@ -69,13 +76,13 @@ app.get(
 interface Auth {
   userId: string
 }
-export const authHandler = createHandler({
+export const handlerWithAuth = createHandler({
   context: async (req): Promise<Auth> => ({ userId: req.get('x-user') ?? '' })
 })
-expectTypeOf(authHandler).toEqualTypeOf<ContextHandler<Auth>>()
+expectTypeOf(handlerWithAuth).toEqualTypeOf<ContextHandler<Auth>>()
 app.get(
   '/me',
-  authHandler((req, ctx, res) => {
+  handlerWithAuth((req, ctx, res) => {
     expectTypeOf(req).toEqualTypeOf<Request>()
     expectTypeOf(ctx).toEqualTypeOf<Auth>()
     expectTypeOf(res).toEqualTypeOf<Response>()
@@ -83,13 +90,13 @@ app.get(
 )
 app.get(
   '/orders/:id',
-  authHandler({ params: z.object({ id: z.uuid() }) }, (req, ctx) => {
+  handlerWithAuth({ params: z.object({ id: z.uuid() }) }, (req, ctx) => {
     expectTypeOf(req.params).toEqualTypeOf<{ id: string }>()
     expectTypeOf(ctx).toEqualTypeOf<Auth>()
   })
 )
 const profile: ContextExecuteFun<Request, Auth> = (_req, ctx) => ctx.userId
-app.get('/profile', authHandler(profile))
+app.get('/profile', handlerWithAuth(profile))
 // @ts-expect-error context must be a function
 createHandler({ context: 'ada' })
 

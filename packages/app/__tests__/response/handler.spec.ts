@@ -1,5 +1,5 @@
 import request from 'supertest'
-import { asyncValidatorHandler } from '@qnx/response'
+import { apiHandler } from '@qnx/response'
 import { ApiErrorResponse, ApiSuccessResponse } from '@qnx/client'
 import app from '../../src/main'
 
@@ -234,7 +234,7 @@ describe('Response Integration Testing', function () {
     it('checkInvalidFunctionValue', function () {
         // Fails when the route is registered, not on every request.
         // @ts-expect-error - intentionally passing undefined
-        expect(() => asyncValidatorHandler(undefined)).toThrow('asyncValidatorHandler needs a function to run for each request.')
+        expect(() => apiHandler(undefined)).toThrow('apiHandler needs a function to run for each request.')
     })
 
     it('checkGenerateToken', async function () {

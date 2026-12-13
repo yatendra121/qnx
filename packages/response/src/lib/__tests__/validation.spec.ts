@@ -3,12 +3,7 @@ import request from 'supertest'
 import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import * as zm from 'zod/mini'
-import {
-    asyncValidatorHandler,
-    setResponseOptions,
-    apiErrorHandler,
-    notFoundHandler
-} from '@qnx/response'
+import { apiHandler, setResponseOptions, apiErrorHandler, notFoundHandler } from '@qnx/response'
 import type { StandardSchemaV1 } from '@qnx/response'
 
 const appWith = (route: express.RequestHandler, method: 'get' | 'post' = 'post') => {
@@ -27,9 +22,9 @@ const params = z.object({ id: z.coerce.number().int() })
 const query = z.object({ page: z.coerce.number().default(1) })
 const body = z.object({ name: z.string().min(2), tags: z.array(z.string()).default([]) })
 
-describe('asyncValidatorHandler with schemas', () => {
+describe('apiHandler with schemas', () => {
     it("passes the schemas' output to the function", async () => {
-        const route = asyncValidatorHandler({ body, query, params }, async (req) => ({
+        const route = apiHandler({ body, query, params }, async (req) => ({
             body: req.body,
             query: req.query,
             params: req.params
@@ -46,14 +41,14 @@ describe('asyncValidatorHandler with schemas', () => {
     })
 
     it('applies query defaults on Express 5, where req.query is a getter', async () => {
-        const route = asyncValidatorHandler({ query }, async (req) => req.query)
+        const route = apiHandler({ query }, async (req) => req.query)
         const response = await request(appWith(route, 'get')).get('/items/1')
         expect(response.body.data).toEqual({ page: 1 })
     })
 
     it('sends every field error from every part, and does not call the function', async () => {
         const fn = vi.fn()
-        const route = asyncValidatorHandler({ body, query, params }, fn)
+        const route = apiHandler({ body, query, params }, fn)
 
         const response = await request(appWith(route)).post('/items/abc?page=x').send({ name: 'P' })
 
@@ -65,7 +60,7 @@ describe('asyncValidatorHandler with schemas', () => {
     })
 
     it('uses dotted keys for nested fields, like a thrown ZodError', async () => {
-        const route = asyncValidatorHandler({ body }, async () => 'ok')
+        const route = apiHandler({ body }, async () => 'ok')
         const response = await request(appWith(route))
             .post('/items/1')
             .send({ name: 'Pen', tags: ['a', 2] })
@@ -73,7 +68,7 @@ describe('asyncValidatorHandler with schemas', () => {
     })
 
     it("keys an error about a whole part by the part's name", async () => {
-        const route = asyncValidatorHandler({ body }, async () => 'ok')
+        const route = apiHandler({ body }, async () => 'ok')
         const response = await request(appWith(route)).post('/items/1')
         expect(response.status).toBe(400)
         expect(Object.keys(response.body.errors)).toEqual(['body'])
@@ -85,7 +80,7 @@ describe('asyncValidatorHandler with schemas', () => {
                 .email()
                 .refine(async (email) => email !== 'taken@example.com', 'Email is taken.')
         })
-        const route = asyncValidatorHandler({ body: unique }, async (req) => req.body)
+        const route = apiHandler({ body: unique }, async (req) => req.body)
 
         const response = await request(appWith(route))
             .post('/items/1')
@@ -109,18 +104,13 @@ describe('asyncValidatorHandler with schemas', () => {
                 }
             }
         }
-        const app = appWith(
-            asyncValidatorHandler({ body: positive }, async (req) => req.body.count)
-        )
+        const app = appWith(apiHandler({ body: positive }, async (req) => req.body.count))
         expect((await request(app).post('/items/1').send({ count: 2 })).body.data).toBe(2)
         expect((await request(app).post('/items/1').send({ count: 0 })).body.errors).toEqual({
             count: ['Must be positive.']
         })
 
-        const mini = asyncValidatorHandler(
-            { body: zm.object({ name: zm.string() }) },
-            async (req) => req.body
-        )
+        const mini = apiHandler({ body: zm.object({ name: zm.string() }) }, async (req) => req.body)
         expect((await request(appWith(mini)).post('/items/1').send({})).status).toBe(400)
     })
 
@@ -135,7 +125,7 @@ describe('asyncValidatorHandler with schemas', () => {
                         : { issues: [{ message: 'Not ok.', path: ['token'] }] }
             }
         }
-        const app = appWith(asyncValidatorHandler({ body: later }, async (req) => req.body))
+        const app = appWith(apiHandler({ body: later }, async (req) => req.body))
         expect((await request(app).post('/items/1').send({ token: 'ok' })).body.data).toBe(
             'checked'
         )
@@ -146,7 +136,7 @@ describe('asyncValidatorHandler with schemas', () => {
 
     it('sends field errors without collecting a stack trace for them', async () => {
         const limit = Error.stackTraceLimit
-        const app = appWith(asyncValidatorHandler({ body }, async () => 1))
+        const app = appWith(apiHandler({ body }, async () => 1))
         const response = await request(app).post('/items/1').send({ name: 1 })
         expect(response.status).toBe(400)
         expect(response.body.errorCode).toBe('validation_failed')
@@ -161,7 +151,7 @@ describe('asyncValidatorHandler with schemas', () => {
                 throw new TypeError('bug in a refinement')
             })
         })
-        const app = appWith(asyncValidatorHandler({ body: broken }, async () => 1))
+        const app = appWith(apiHandler({ body: broken }, async () => 1))
 
         const response = await request(app).post('/items/1').send({ name: 'Pen' })
         await new Promise((resolve) => setTimeout(resolve, 0))
@@ -179,7 +169,7 @@ describe('asyncValidatorHandler with schemas', () => {
         const validate = vi.fn(() => Promise.reject(outage))
         const unique: StandardSchemaV1 = { '~standard': { version: 1, vendor: 'test', validate } }
         const handler = vi.fn()
-        const app = appWith(asyncValidatorHandler({ body: unique }, handler))
+        const app = appWith(apiHandler({ body: unique }, handler))
 
         const response = await request(app).post('/items/1').send({ email: 'a@b.co' })
         await new Promise((resolve) => setTimeout(resolve, 0))
@@ -207,7 +197,7 @@ describe('asyncValidatorHandler with schemas', () => {
                 })
             }
         }
-        const app = appWith(asyncValidatorHandler({ body: keysAreInvalid }, async () => 1))
+        const app = appWith(apiHandler({ body: keysAreInvalid }, async () => 1))
 
         const response = await request(app).post('/items/1').send({})
 
@@ -221,7 +211,7 @@ describe('asyncValidatorHandler with schemas', () => {
 
     it('lets the function change the validated parts', async () => {
         const app = appWith(
-            asyncValidatorHandler({ body }, async (req) => {
+            apiHandler({ body }, async (req) => {
                 req.body = { ...req.body, name: req.body.name.toUpperCase() }
                 return req.body.name
             })
@@ -231,7 +221,7 @@ describe('asyncValidatorHandler with schemas', () => {
 
     it('validates params, query and body of the same request', async () => {
         const app = appWith(
-            asyncValidatorHandler({ params, query, body }, async (req) => ({
+            apiHandler({ params, query, body }, async (req) => ({
                 id: req.params.id,
                 page: req.query.page,
                 tags: req.body.tags
@@ -242,25 +232,23 @@ describe('asyncValidatorHandler with schemas', () => {
     })
 
     it('keeps the one-argument form', async () => {
-        const route = asyncValidatorHandler(async (req) => req.params)
+        const route = apiHandler(async (req) => req.params)
         expect((await request(appWith(route)).post('/items/5')).body.data).toEqual({ id: '5' })
     })
 
     it('throws when the route is defined without a function, not on each request', () => {
-        expect(() => asyncValidatorHandler(undefined as never)).toThrow(TypeError)
-        expect(() => asyncValidatorHandler({ body: undefined }, undefined as never)).toThrow(
-            TypeError
-        )
+        expect(() => apiHandler(undefined as never)).toThrow(TypeError)
+        expect(() => apiHandler({ body: undefined }, undefined as never)).toThrow(TypeError)
     })
 })
 
-describe('asyncValidatorHandler with unusual Standard Schema results', () => {
+describe('apiHandler with unusual Standard Schema results', () => {
     const custom = (validate: (value: unknown) => unknown): StandardSchemaV1 =>
         ({ '~standard': { version: 1, vendor: 'custom', validate } }) as StandardSchemaV1
 
     it('rejects a failed result that has no issues, without running the function', async () => {
         const func = vi.fn(async () => 'ran')
-        const route = asyncValidatorHandler({ body: custom(() => ({ issues: [] })) }, func)
+        const route = apiHandler({ body: custom(() => ({ issues: [] })) }, func)
 
         const response = await request(appWith(route)).post('/items/1').send({ raw: true })
 
@@ -278,7 +266,7 @@ describe('asyncValidatorHandler with unusual Standard Schema results', () => {
         const thenable = (result: unknown) => ({
             then: (resolve: (value: unknown) => void) => resolve(result)
         })
-        const route = asyncValidatorHandler(
+        const route = apiHandler(
             {
                 body: custom(() => thenable({ value: { parsed: true } })),
                 query: custom(() =>
@@ -292,7 +280,7 @@ describe('asyncValidatorHandler with unusual Standard Schema results', () => {
         expect(failed.status).toBe(400)
         expect(failed.body.errors).toEqual({ page: ['Bad page.'] })
 
-        const okRoute = asyncValidatorHandler(
+        const okRoute = apiHandler(
             { body: custom(() => thenable({ value: { parsed: true } })) },
             async (req) => req.body
         )
@@ -303,7 +291,7 @@ describe('asyncValidatorHandler with unusual Standard Schema results', () => {
     it('sends a 500 when a thenable schema result rejects', async () => {
         setResponseOptions({ onServerError: () => undefined })
         try {
-            const route = asyncValidatorHandler(
+            const route = apiHandler(
                 {
                     body: custom(() => ({
                         then: (_: unknown, reject: (error: unknown) => void) =>

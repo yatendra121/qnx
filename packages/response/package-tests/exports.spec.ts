@@ -14,6 +14,7 @@ const packageJson = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
 const publicNames = [
     'ApiResponse',
     'apiErrorHandler',
+    'apiHandler',
     'asyncValidatorHandler',
     'createHandler',
     'errorApiResponse',
@@ -83,6 +84,13 @@ describe.each(formats)('the %s build', (_format, load) => {
     })
 })
 
+describe.each(formats)('the deprecated asyncValidatorHandler in the %s build', (_format, load) => {
+    it('is apiHandler', async () => {
+        const { response } = await load()
+        expect(response.asyncValidatorHandler).toBe(response.apiHandler)
+    })
+})
+
 describe('the bundles', () => {
     it.each(['dist/response.mjs', 'dist/response.cjs'])(
         '%s imports @qnx/errors and express instead of bundling a copy',
@@ -107,7 +115,7 @@ describe('an app that loads @qnx/errors twice (ESM and CJS)', () => {
         const app = express()
         app.get(
             '/',
-            response.asyncValidatorHandler(async () => {
+            response.apiHandler(async () => {
                 throw new cjsErrors.InvalidValueError('Email is invalid.', { key: 'email' })
             })
         )
@@ -142,7 +150,7 @@ describe('an app that loads @qnx/response twice (ESM and CJS)', () => {
 
         const app = appWith(
             '/',
-            esm.asyncValidatorHandler(async () => built()),
+            esm.apiHandler(async () => built()),
             esm
         )
         const res = await request(app).get('/')
@@ -170,7 +178,7 @@ describe('an app that loads @qnx/response twice (ESM and CJS)', () => {
         try {
             const app = appWith(
                 '/',
-                cjs.asyncValidatorHandler(async () => {
+                cjs.apiHandler(async () => {
                     throw new Error('connection lost')
                 }),
                 esm

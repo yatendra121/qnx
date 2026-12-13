@@ -10,13 +10,8 @@ import type expressModule from 'express'
  * version. Each route covers one documented behaviour.
  */
 function buildApp(express: typeof expressModule, { response, errors }: Packages) {
-    const {
-        asyncValidatorHandler,
-        createHandler,
-        initializeApiResponse,
-        notFoundHandler,
-        apiErrorHandler
-    } = response
+    const { apiHandler, createHandler, initializeApiResponse, notFoundHandler, apiErrorHandler } =
+        response
     const { NotFoundError, ConflictError, ApiError, UnauthenticatedUserError } = errors
     const users = new Map([['1', { id: '1', email: 'ada@example.com' }]])
 
@@ -26,7 +21,7 @@ function buildApp(express: typeof expressModule, { response, errors }: Packages)
     app.get(
         '/users/:id',
         // Express 5 types params as string | string[]; a schema narrows it to a string.
-        asyncValidatorHandler({ params: z.object({ id: z.string() }) }, async (req) => {
+        apiHandler({ params: z.object({ id: z.string() }) }, async (req) => {
             const user = users.get(req.params.id)
             if (!user) throw new NotFoundError('User not found.')
             return user
@@ -35,7 +30,7 @@ function buildApp(express: typeof expressModule, { response, errors }: Packages)
 
     app.get(
         '/users',
-        asyncValidatorHandler(
+        apiHandler(
             { query: z.object({ page: z.coerce.number().int().min(1).default(1) }) },
             async (req) => {
                 return initializeApiResponse()
@@ -47,7 +42,7 @@ function buildApp(express: typeof expressModule, { response, errors }: Packages)
 
     app.post(
         '/users',
-        asyncValidatorHandler(
+        apiHandler(
             {
                 body: z.object({ email: z.email(), password: z.string().min(8) }),
                 query: z.object({ invite: z.string().optional() })
@@ -71,12 +66,12 @@ function buildApp(express: typeof expressModule, { response, errors }: Packages)
 
     app.delete(
         '/users/:id',
-        asyncValidatorHandler(async () => undefined)
+        apiHandler(async () => undefined)
     )
 
     app.get(
         '/rate-limited',
-        asyncValidatorHandler(async (_req, res) => {
+        apiHandler(async (_req, res) => {
             res.set('Retry-After', '30')
             throw new ApiError('Slow down.', { status: 429, code: 'rate_limited' })
         })
@@ -84,14 +79,14 @@ function buildApp(express: typeof expressModule, { response, errors }: Packages)
 
     app.get(
         '/crash',
-        asyncValidatorHandler(async () => {
+        apiHandler(async () => {
             throw new Error('connect ECONNREFUSED postgres://app:secret@db')
         })
     )
 
     app.get(
         '/stream',
-        asyncValidatorHandler(async (_req, res) => {
+        apiHandler(async (_req, res) => {
             res.write('[1,')
             throw new Error('stream failed')
         })
@@ -101,7 +96,7 @@ function buildApp(express: typeof expressModule, { response, errors }: Packages)
 
     app.get(
         '/auth',
-        asyncValidatorHandler(async (_req, res, next) => {
+        apiHandler(async (_req, res, next) => {
             res.locals.user = 'ada'
             next()
         }),
@@ -111,7 +106,7 @@ function buildApp(express: typeof expressModule, { response, errors }: Packages)
     // Middleware mounted with use() that returns nothing continues, as in 0.x.
     const account = express.Router()
     account.use(
-        asyncValidatorHandler(async (req, res) => {
+        apiHandler(async (req, res) => {
             if (req.headers.authorization !== 'Bearer ada') throw new UnauthenticatedUserError()
             res.locals.user = 'ada'
         })
@@ -119,7 +114,7 @@ function buildApp(express: typeof expressModule, { response, errors }: Packages)
     account.get('/me', (_req, res) => void res.json({ user: res.locals.user }))
     app.use('/account', account)
 
-    const authHandler = createHandler({
+    const handlerWithAuth = createHandler({
         context: async (req) => {
             const user = req.get('x-user')
             if (!user) throw new UnauthenticatedUserError()
@@ -128,11 +123,11 @@ function buildApp(express: typeof expressModule, { response, errors }: Packages)
     })
     app.get(
         '/profile',
-        authHandler((_req, ctx) => ctx)
+        handlerWithAuth((_req, ctx) => ctx)
     )
     app.put(
         '/orders/:id',
-        authHandler(
+        handlerWithAuth(
             {
                 params: z.object({ id: z.coerce.number() }),
                 body: z.object({ note: z.string() })

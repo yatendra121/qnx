@@ -5,12 +5,12 @@
 > 🤖 MCP Server: `https://qnx-mcp-server.vercel.app/mcp/response`
 
 ```ts
-router.post('/users', asyncValidatorHandler({ body: createUser }, async (req) => {
+router.post('/users', apiHandler({ body: createUser }, async (req) => {
   const user = await users.create(req.body) // validated and typed
   return initializeApiResponse().setStatusCode(201).setData(user).setMessage('User created.')
 }))
 
-router.get('/users/:id', asyncValidatorHandler({ params: userParams }, async (req) => {
+router.get('/users/:id', apiHandler({ params: userParams }, async (req) => {
   const user = await users.findById(req.params.id)
   if (!user) throw new NotFoundError('User not found.') // 404
   return user // 200 { "data": user }
@@ -79,7 +79,7 @@ npm install zod
 
 ### ESM and CommonJS
 
-Both work on Node.js 18 or later: `import { asyncValidatorHandler } from '@qnx/response'` or `const { asyncValidatorHandler } = require('@qnx/response')`. Each build has its own type declarations, so TypeScript checks your imports against the build Node loads. Neither has a default export, so use named imports.
+Both work on Node.js 18 or later: `import { apiHandler } from '@qnx/response'` or `const { apiHandler } = require('@qnx/response')`. Each build has its own type declarations, so TypeScript checks your imports against the build Node loads. Neither has a default export, so use named imports.
 
 An app can load both builds, for example an ESM app with a CommonJS helper or dependency. They still act as one package: options set through either apply to both, and an `ApiResponse` built by one is sent as built by the other.
 
@@ -92,7 +92,7 @@ A complete API in two files. Copy them, then replace `users` with your own data 
 ```ts
 import { Router } from 'express'
 import { z } from 'zod'
-import { asyncValidatorHandler, initializeApiResponse } from '@qnx/response'
+import { apiHandler, initializeApiResponse } from '@qnx/response'
 import { NotFoundError } from '@qnx/errors'
 import { users } from '../services/users'
 
@@ -104,18 +104,18 @@ const userParams = z.object({ id: z.coerce.number().int().positive() })
 
 export const usersRouter = Router()
 
-usersRouter.get('/users/:id', asyncValidatorHandler({ params: userParams }, async (req) => {
+usersRouter.get('/users/:id', apiHandler({ params: userParams }, async (req) => {
   const user = await users.findById(req.params.id) // req.params.id is a number
   if (!user) throw new NotFoundError('User not found.')
   return user
 }))
 
-usersRouter.post('/users', asyncValidatorHandler({ body: createUser }, async (req) => {
+usersRouter.post('/users', apiHandler({ body: createUser }, async (req) => {
   const user = await users.create(req.body) // req.body is { name: string; email: string }
   return initializeApiResponse().setStatusCode(201).setData(user).setMessage('User created.')
 }))
 
-usersRouter.delete('/users/:id', asyncValidatorHandler({ params: userParams }, async (req) => {
+usersRouter.delete('/users/:id', apiHandler({ params: userParams }, async (req) => {
   await users.remove(req.params.id)
   // Returning nothing sends 204 No Content.
 }))
@@ -200,7 +200,7 @@ The examples use the same `users` routes as the [quick start](#-quick-start).
 Return any value to send it as `200 { "data": value }`:
 
 ```ts
-router.get('/users/:id', asyncValidatorHandler({ params: userParams }, async (req) => {
+router.get('/users/:id', apiHandler({ params: userParams }, async (req) => {
   return users.findById(req.params.id)
 }))
 ```
@@ -208,7 +208,7 @@ router.get('/users/:id', asyncValidatorHandler({ params: userParams }, async (re
 For a status, a message or headers, return a builder from `initializeApiResponse()`. Set headers on `res` as usual:
 
 ```ts
-router.post('/users', asyncValidatorHandler({ body: createUser }, async (req, res) => {
+router.post('/users', apiHandler({ body: createUser }, async (req, res) => {
   const user = await users.create(req.body)
   res.location(`/api/users/${user.id}`)
   return initializeApiResponse().setStatusCode(201).setData(user).setMessage('User created.')
@@ -227,7 +227,7 @@ const listQuery = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(20)
 })
 
-router.get('/users', asyncValidatorHandler({ query: listQuery }, async (req) => {
+router.get('/users', apiHandler({ query: listQuery }, async (req) => {
   const { rows, total } = await users.list(req.query)
   return initializeApiResponse()
     .setData(rows)
@@ -246,7 +246,7 @@ Return nothing from a route to send `204 No Content`, for example after a delete
 Pass schemas for `body`, `query` and `params` as the first argument. Your function runs only for a valid request, and gets the parsed values, typed, with defaults and coercions applied:
 
 ```ts
-router.post('/users', asyncValidatorHandler({ body: createUser }, async (req) => {
+router.post('/users', apiHandler({ body: createUser }, async (req) => {
   return users.create(req.body) // { name: string; email: string }
 }))
 ```
@@ -279,7 +279,7 @@ Throw an error from [`@qnx/errors`](https://github.com/yatendra121/qnx/tree/main
 ```ts
 import { ConflictError, ForbiddenError, NotFoundError, UnauthenticatedUserError } from '@qnx/errors'
 
-router.delete('/users/:id', asyncValidatorHandler({ params: userParams }, async (req) => {
+router.delete('/users/:id', apiHandler({ params: userParams }, async (req) => {
   if (!req.auth) throw new UnauthenticatedUserError() // req.auth is set by requireAuth: see Middleware
   if (req.params.id === req.auth.userId) throw new ForbiddenError('You cannot delete yourself.')
   const user = await users.findById(req.params.id)
@@ -329,7 +329,7 @@ For a rule a schema can't express, such as checking a password against the datab
 ```ts
 import { InvalidValueError } from '@qnx/errors'
 
-router.put('/me/password', asyncValidatorHandler({ body: changePassword }, async (req) => {
+router.put('/me/password', apiHandler({ body: changePassword }, async (req) => {
   const ok = await users.checkPassword(req.auth!.userId, req.body.currentPassword)
   if (!ok) throw new InvalidValueError('Current password is incorrect.', { key: 'currentPassword' })
   await users.setPassword(req.auth!.userId, req.body.newPassword)
@@ -409,7 +409,7 @@ throw new PaymentRequiredError('Upgrade your plan to add more stores.')
 
 ### Global error handling
 
-`asyncValidatorHandler` handles errors in its own routes. Two middlewares give everything else the same responses. Register them once, after your routes:
+`apiHandler` handles errors in its own routes. Two middlewares give everything else the same responses. Register them once, after your routes:
 
 ```ts
 import { apiErrorHandler, notFoundHandler } from '@qnx/response'
@@ -428,7 +428,7 @@ app.use(apiErrorHandler) // body-parser errors, next(error) and errors in plain 
 
 Express runs error middleware in the order you register it, so put your own error middleware, if any, before `apiErrorHandler`.
 
-In plain middleware, throw only from synchronous code, or call `next(error)`. Express 4 doesn't catch a rejected promise: an error thrown in plain `async` middleware is unhandled, and Node stops the process. Wrap async middleware in `asyncValidatorHandler`, as in [Middleware](#middleware).
+In plain middleware, throw only from synchronous code, or call `next(error)`. Express 4 doesn't catch a rejected promise: an error thrown in plain `async` middleware is unhandled, and Node stops the process. Wrap async middleware in `apiHandler`, as in [Middleware](#middleware).
 
 ### Map database and other library errors
 
@@ -451,7 +451,7 @@ setResponseOptions({
 })
 
 // No try/catch: a duplicate email becomes a 409
-router.post('/users', asyncValidatorHandler({ body: createUser }, async (req) => {
+router.post('/users', apiHandler({ body: createUser }, async (req) => {
   return users.create(req.body)
 }))
 ```
@@ -532,7 +532,7 @@ Middleware mounted with `app.use()` or `router.use()` continues to the next hand
 ```ts
 import { UnauthenticatedUserError } from '@qnx/errors'
 
-const authenticate = asyncValidatorHandler(async (req) => {
+const authenticate = apiHandler(async (req) => {
   const auth = await verifyToken(req.get('authorization'))
   if (!auth) throw new UnauthenticatedUserError() // 401
   req.auth = auth
@@ -540,7 +540,7 @@ const authenticate = asyncValidatorHandler(async (req) => {
 })
 
 router.use(authenticate)
-router.get('/me', asyncValidatorHandler(async (req) => users.find(req.auth!.userId)))
+router.get('/me', apiHandler(async (req) => users.find(req.auth!.userId)))
 ```
 
 Middleware placed in a route, before its handler, is part of that route, so returning nothing there sends 204. Call `next()` instead, as in plain Express:
@@ -548,14 +548,14 @@ Middleware placed in a route, before its handler, is part of that route, so retu
 ```ts
 import { UnauthenticatedUserError } from '@qnx/errors'
 
-export const requireAuth = asyncValidatorHandler(async (req, res, next) => {
+export const requireAuth = apiHandler(async (req, res, next) => {
   const auth = await verifyToken(req.get('authorization'))
   if (!auth) throw new UnauthenticatedUserError() // 401
   req.auth = auth
   next()
 })
 
-router.delete('/users/:id', requireAuth, asyncValidatorHandler({ params: userParams }, async (req) => {
+router.delete('/users/:id', requireAuth, apiHandler({ params: userParams }, async (req) => {
   await users.remove(req.params.id)
 }))
 ```
@@ -575,7 +575,7 @@ When many handlers start with the same step, such as `const auth = getAuth(req)`
 import { UnauthenticatedUserError } from '@qnx/errors'
 import { createHandler } from '@qnx/response'
 
-export const authHandler = createHandler({
+export const handlerWithAuth = createHandler({
   context: async (req) => {
     const auth = await verifyToken(req.get('authorization'))
     if (!auth) throw new UnauthenticatedUserError() // 401
@@ -584,12 +584,12 @@ export const authHandler = createHandler({
 })
 ```
 
-Use it like `asyncValidatorHandler`, with or without schemas:
+Use it like `apiHandler`, with or without schemas:
 
 ```ts
-router.get('/me', authHandler((req, ctx) => users.findById(ctx.userId)))
+router.get('/me', handlerWithAuth((req, ctx) => users.findById(ctx.userId)))
 
-router.get('/orders/:id', authHandler({ params: orderParams }, (req, ctx) => {
+router.get('/orders/:id', handlerWithAuth({ params: orderParams }, (req, ctx) => {
   return orders.find(ctx, req.params.id)
 }))
 ```
@@ -598,12 +598,12 @@ router.get('/orders/:id', authHandler({ params: orderParams }, (req, ctx) => {
 - `context` runs before validation, so a request that isn't signed in gets a `401`, not a list of field errors. It sees the request as it arrived: `req.body`, `req.query` and `req.params` aren't validated yet.
 - An error it throws is sent like one your function throws, including [`mapError`](#map-database-and-other-library-errors) and [`onServerError`](#log-unexpected-errors). Validation and your function don't run.
 - It runs once for each handler that handles the request. If a request goes through two handlers from `createHandler`, such as a middleware and a route, it runs for each of them.
-- Everything else, such as [return values](#what-the-handler-does-with-your-return-value) and [middleware](#middleware), works as in `asyncValidatorHandler`.
+- Everything else, such as [return values](#what-the-handler-does-with-your-return-value) and [middleware](#middleware), works as in `apiHandler`.
 
 Create one for each kind of context. They don't share anything:
 
 ```ts
-export const webhookHandler = createHandler({ context: (req) => verifySignature(req) })
+export const handlerWithWebhook = createHandler({ context: (req) => verifySignature(req) })
 ```
 
 A signature covers the body's bytes as they were sent, so `verifySignature` needs the raw body, not `req.body`. `express.json` can keep it: `express.json({ verify: (req, _res, buffer) => void Object.assign(req, { rawBody: buffer }) })`.
@@ -641,8 +641,8 @@ interface AuthRequest extends Request {
   auth: { userId: number; role: 'admin' | 'member' }
 }
 
-router.get('/me', requireAuth, asyncValidatorHandler<AuthRequest>(async (req) => users.findById(req.auth.userId)))
-router.put('/me', requireAuth, asyncValidatorHandler<{ body: typeof updateProfile }, AuthRequest>(
+router.get('/me', requireAuth, apiHandler<AuthRequest>(async (req) => users.findById(req.auth.userId)))
+router.put('/me', requireAuth, apiHandler<{ body: typeof updateProfile }, AuthRequest>(
   { body: updateProfile },
   async (req) => users.update(req.auth.userId, req.body)
 ))
@@ -703,7 +703,7 @@ If a response has already been sent, later responses are ignored, so `ERR_HTTP_H
 
 ### How thrown errors become responses
 
-Every error is handled the same way, whether it's thrown inside `asyncValidatorHandler` or reaches [`apiErrorHandler`](#global-error-handling). The first matching row wins:
+Every error is handled the same way, whether it's thrown inside `apiHandler` or reaches [`apiErrorHandler`](#global-error-handling). The first matching row wins:
 
 | Error | Status | `errorCode` |
 | ----- | ------ | ----------- |
@@ -735,7 +735,7 @@ router.get('/users', (req, res) => {
 })
 
 // After: use the promise API of your client, or promisify the callback
-router.get('/users', asyncValidatorHandler(async () => {
+router.get('/users', apiHandler(async () => {
   return db.query('SELECT * FROM users')
 }))
 ```
@@ -754,7 +754,7 @@ router.post('/users', async (req, res) => {
 })
 
 // After: no try/catch. An unexpected error is a 500 without its message, and goes to onServerError
-router.post('/users', asyncValidatorHandler({ body: createUser }, async (req) => {
+router.post('/users', apiHandler({ body: createUser }, async (req) => {
   const user = await users.create(req.body)
   return initializeApiResponse().setStatusCode(201).setData(user).setMessage('User created.')
 }))
@@ -774,7 +774,7 @@ router.get('/users/:id', (req, res) => {
 })
 
 // After
-router.get('/users/:id', asyncValidatorHandler({ params: userParams }, async (req) => {
+router.get('/users/:id', apiHandler({ params: userParams }, async (req) => {
   const user = await users.findById(req.params.id)
   if (!user) throw new NotFoundError('User not found.')
   return user
@@ -795,7 +795,7 @@ router.put('/users/:id', async (req, res, next) => {
 })
 
 // After: the catch and next(err) aren't needed. Keep apiErrorHandler for errors from other middleware
-router.put('/users/:id', asyncValidatorHandler({ params: userParams, body: updateUser }, async (req) => {
+router.put('/users/:id', apiHandler({ params: userParams, body: updateUser }, async (req) => {
   const updated = await users.update(req.params.id, req.body)
   return initializeApiResponse().setData(updated).setMessage('User updated.')
 }))
@@ -830,7 +830,7 @@ TypeScript reports each of these. In JavaScript, the error classes throw a `Type
 | `serverErrorApiResponse(res, error)` | `errorApiResponse(res, error)`, which also calls `mapError` and `onServerError` |
 | `ApiResponseErrorsValue` | A plain object; see [Field errors from your own checks](#field-errors-from-your-own-checks) |
 | `errorFormatter` (express-validator) | `formatWith(({ msg }) => [msg])` |
-| `resourceRoute(router, controller)` | Register each route with `router.get(...)` and `asyncValidatorHandler`, which can then take schemas |
+| `resourceRoute(router, controller)` | Register each route with `router.get(...)` and `apiHandler`, which can then take schemas |
 | `.setError(message)` | `.setMessage(message)`. `error` is always the same as `message` on an error response |
 | `.setServerError(error)` | `errorApiResponse(res, error)`, or throw it |
 | `setErrorCodes(...)` from `@qnx/errors` | Removed; statuses are fixed. For a 422, throw `new ApiError(message, { status: 422, errors })` |
@@ -868,7 +868,7 @@ Success bodies are unchanged, apart from the [field order](#-the-response-format
 | --- | --- |
 | A wrapper around `asyncValidatorHandler` that hides unexpected errors or maps database errors | `setResponseOptions({ mapError, onServerError })`. Unexpected errors are hidden by default |
 | Your own `NotFoundError`, `ForbiddenError`, `ConflictError`, `TooManyRequestsError` | Import them from `@qnx/errors`. Their `errorCode` is set by default |
-| `schema.parse(req.body)` inside the handler | `asyncValidatorHandler({ body: schema }, async (req) => ...)`. The old way still works |
+| `schema.parse(req.body)` inside the handler | `apiHandler({ body: schema }, async (req) => ...)`. The old way still works |
 | A route-not-found middleware calling `errorApiResponse` | `app.use(notFoundHandler)` |
 | Your own error middleware for body-parser errors | `app.use(apiErrorHandler)` |
 | The `zod` peer dependency | None: any Standard Schema library works |
@@ -891,33 +891,35 @@ See the [`@qnx/errors` migration table](https://github.com/yatendra121/qnx/tree/
 
 ## 📘 API Reference
 
-### `asyncValidatorHandler(fn)` and `asyncValidatorHandler(schemas, fn)`
+### `apiHandler(fn)` and `apiHandler(schemas, fn)`
 
 Wraps an async route handler or middleware. Catches all thrown errors, formats responses, and removes the need for `res.json()` or try/catch.
 
 ```ts
-asyncValidatorHandler(async (req, res, next) => {
+apiHandler(async (req, res, next) => {
   // return data   → 200 { data }
   // return nothing → 204 in a route; next handler in app.use()/router.use()
   // throw an error → { message, error, errorCode, errors? } with its status
 })
 
-asyncValidatorHandler({ body, query, params }, async (req) => {
+apiHandler({ body, query, params }, async (req) => {
   // runs only for a valid request; req.body, req.query and req.params are typed
 })
 ```
 
 Each schema is optional. A key other than `body`, `query` and `params`, or a value that is `undefined` or isn't a Standard Schema (such as zod before 3.24), throws a `TypeError` when the route is registered, instead of skipping validation or failing on every request. See [Validate the request](#validate-the-request), [what the handler does with your return value](#what-the-handler-does-with-your-return-value) and [how thrown errors become responses](#how-thrown-errors-become-responses).
 
+`asyncValidatorHandler` is the old name of `apiHandler`. It's the same function, deprecated and kept so existing imports work.
+
 ### `createHandler({ context })`
 
-Returns a handler that works like `asyncValidatorHandler`, with the request's context as the second argument. See [Share a context between handlers](#share-a-context-between-handlers).
+Returns a handler that works like `apiHandler`, with the request's context as the second argument. See [Share a context between handlers](#share-a-context-between-handlers).
 
 ```ts
-const authHandler = createHandler({ context: (req) => getAuth(req) })
+const handlerWithAuth = createHandler({ context: (req) => getAuth(req) })
 
-authHandler((req, ctx, res, next) => ...)
-authHandler({ body, query, params }, (req, ctx, res, next) => ...)
+handlerWithAuth((req, ctx, res, next) => ...)
+handlerWithAuth({ body, query, params }, (req, ctx, res, next) => ...)
 ```
 
 The order is `context`, validation, then your function. The types are exported too: `ContextHandler<Context>` is what `createHandler` returns, and `ContextExecuteFun<Req, Context>` is the function you pass to it.
@@ -932,15 +934,15 @@ Express middleware that sends `404 { "message": "Route not found.", "error": "Ro
 
 ### `apiErrorHandler`
 
-Express error middleware that sends errors the same way `asyncValidatorHandler` does. Register it after your routes with `app.use(apiErrorHandler)`. An error after the response has started goes to `onServerError`, and an unfinished response is closed. See [Global error handling](#global-error-handling).
+Express error middleware that sends errors the same way `apiHandler` does. Register it after your routes with `app.use(apiErrorHandler)`. An error after the response has started goes to `onServerError`, and an unfinished response is closed. See [Global error handling](#global-error-handling).
 
 ### `initializeApiResponse()`
 
-Creates a chainable response builder. Return the result from inside `asyncValidatorHandler`. It's a shorthand for `ApiResponse.getInstance()` or `new ApiResponse()`. Pass a type to check what `setData` receives: `initializeApiResponse<User>().setData(user)`.
+Creates a chainable response builder. Return the result from inside `apiHandler`. It's a shorthand for `ApiResponse.getInstance()` or `new ApiResponse()`. Pass a type to check what `setData` receives: `initializeApiResponse<User>().setData(user)`.
 
 The body follows [the response format](#-the-response-format): fields you don't set are left out, and headers you set on `res` are kept. The status is the one you set with `.setStatusCode()`, or without one, 200, or 400 when there are field errors, so a response with `errors` is never sent as a success.
 
-Outside `asyncValidatorHandler`, send it yourself with `.send(res)`:
+Outside `apiHandler`, send it yourself with `.send(res)`:
 
 ```ts
 // 429 { "message": "Too many attempts.", "error": "Too many attempts.", "errorCode": "too_many_requests" }
@@ -970,13 +972,13 @@ initializeApiResponse().setErrors({ email: 'Email is already registered.' }).sen
 | ----------------------- | ------------------------------------ | ---------------------------------------------- |
 | `.setStatusCode(code)`  | Sets the HTTP status code, an integer from 200 to 599; anything else throws a `RangeError` here. Defaults to 200, or 400 with field errors | `.setStatusCode(201)`                          |
 | `.setAdditional(data)`  | Adds top-level fields, such as pagination. Calling it again adds to the earlier fields. `data`, `message`, `error`, `errors` and `errorCode` throw a `TypeError`: use their own methods | `.setAdditional({ total: 42, page: 1 })`       |
-| `.send(res)`            | Sends the response as JSON. You don't need it when returning from `asyncValidatorHandler`. Does nothing if a response was already sent. The builder isn't changed, so it can be sent again | `.send(res)`                                   |
+| `.send(res)`            | Sends the response as JSON. You don't need it when returning from `apiHandler`. Does nothing if a response was already sent. The builder isn't changed, so it can be sent again | `.send(res)`                                   |
 
 ---
 
 ### Error Classes
 
-Throw these inside `asyncValidatorHandler` — the handler catches them and sends the formatted response automatically.
+Throw these inside `apiHandler` — the handler catches them and sends the formatted response automatically.
 
 | Class | Use case |
 | ----- | -------- |
@@ -997,7 +999,7 @@ All of these are imported from `@qnx/errors`. See [how thrown errors become resp
 
 ### `errorApiResponse(res, error)`
 
-Sends the same response the handler would send for `error`, following [the same rules](#how-thrown-errors-become-responses), including `mapError` and `onServerError`. Use it only where throwing has no catcher, such as plain Express middleware. Inside `asyncValidatorHandler`, throw instead. For an Express error handler, use [`apiErrorHandler`](#apierrorhandler).
+Sends the same response the handler would send for `error`, following [the same rules](#how-thrown-errors-become-responses), including `mapError` and `onServerError`. Use it only where throwing has no catcher, such as plain Express middleware. Inside `apiHandler`, throw instead. For an Express error handler, use [`apiErrorHandler`](#apierrorhandler).
 
 ```ts
 import type { RequestHandler } from 'express'

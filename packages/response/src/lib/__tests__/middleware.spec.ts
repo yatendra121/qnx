@@ -2,19 +2,14 @@ import express from 'express'
 import request from 'supertest'
 import { describe, expect, it, vi } from 'vitest'
 import { NotFoundError } from '@qnx/errors'
-import {
-    asyncValidatorHandler,
-    apiErrorHandler,
-    notFoundHandler,
-    setResponseOptions
-} from '@qnx/response'
+import { apiHandler, apiErrorHandler, notFoundHandler, setResponseOptions } from '@qnx/response'
 
 /** An app with one route, then both middlewares, registered as the README shows. */
 function appWithRoute() {
     const app = express()
     app.get(
         '/items',
-        asyncValidatorHandler(async () => 'ok')
+        apiHandler(async () => 'ok')
     )
     app.use(notFoundHandler)
     app.use(apiErrorHandler)
@@ -34,7 +29,7 @@ describe('notFoundHandler', () => {
 })
 
 describe('apiErrorHandler', () => {
-    it('sends errors passed to next() like asyncValidatorHandler does', async () => {
+    it('sends errors passed to next() like apiHandler does', async () => {
         const app = express()
         app.get('/', (_req, _res, next) => next(new NotFoundError('Store not found.')))
         app.use(apiErrorHandler)

@@ -7,7 +7,7 @@ import type { PathSegment } from './fieldErrors'
 import { responseOptions } from './options'
 
 /**
- * Sends the response for any thrown value. `asyncValidatorHandler`, `apiErrorHandler` and
+ * Sends the response for any thrown value. `apiHandler`, `apiErrorHandler` and
  * `notFoundHandler` call it, and you can call it in plain Express middleware:
  * `errorApiResponse(res, new ForbiddenError())`. Errors are handled in this order:
  *

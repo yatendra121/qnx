@@ -13,12 +13,7 @@ import {
     UnauthenticatedUserError,
     ValidationError
 } from '@qnx/errors'
-import {
-    apiErrorHandler,
-    asyncValidatorHandler,
-    errorApiResponse,
-    setResponseOptions
-} from '@qnx/response'
+import { apiErrorHandler, apiHandler, errorApiResponse, setResponseOptions } from '@qnx/response'
 
 afterEach(() => setResponseOptions({ onServerError: null }))
 
@@ -127,7 +122,7 @@ function appThrowing(create: () => unknown) {
     const app = express()
     app.get(
         '/handler',
-        asyncValidatorHandler(async () => {
+        apiHandler(async () => {
             throw create()
         })
     )

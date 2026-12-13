@@ -15,7 +15,7 @@ import {
 } from '@qnx/errors'
 import {
     apiErrorHandler,
-    asyncValidatorHandler,
+    apiHandler,
     createHandler,
     initializeApiResponse,
     setResponseOptions
@@ -70,15 +70,15 @@ describe('createHandler context', () => {
     ]
 
     it.each(contexts)('passes what a %s function returns to both forms', async (_, context) => {
-        const authHandler = createHandler({ context })
+        const handlerWithAuth = createHandler({ context })
         const app = jsonApp()
         app.get(
             '/me',
-            authHandler((_req, ctx) => ctx)
+            handlerWithAuth((_req, ctx) => ctx)
         )
         app.get(
             '/orders/:id',
-            authHandler({ params: idParams }, (req, ctx) => ({ ...ctx, id: req.params.id }))
+            handlerWithAuth({ params: idParams }, (req, ctx) => ({ ...ctx, id: req.params.id }))
         )
 
         const me = await request(app).get('/me').set('x-user', 'ada')
@@ -102,15 +102,15 @@ describe('createHandler context', () => {
     it('calls the function with (req, ctx, res, next)', async () => {
         const ctx = { userId: 'ada' }
         const func = vi.fn<ContextExecuteFun<unknown, Auth>>(() => 'ok')
-        const authHandler = createHandler({ context: () => ctx })
+        const handlerWithAuth = createHandler({ context: () => ctx })
         const seen: Array<[Request, Response]> = []
         const app = jsonApp()
         app.use((req, res, next) => {
             seen.push([req, res])
             next()
         })
-        app.get('/plain', authHandler(func))
-        app.get('/schemas/:id', authHandler({ params: idParams }, func))
+        app.get('/plain', handlerWithAuth(func))
+        app.get('/schemas/:id', handlerWithAuth({ params: idParams }, func))
 
         await request(app).get('/plain')
         await request(app).get('/schemas/1')
@@ -127,11 +127,11 @@ describe('createHandler context', () => {
 
     it('runs context once per request, with the request only', async () => {
         const context = vi.fn((req: Request) => getAuth(req))
-        const authHandler = createHandler({ context })
+        const handlerWithAuth = createHandler({ context })
         const app = jsonApp()
         app.get(
             '/orders/:id',
-            authHandler({ params: idParams }, (_req, ctx) => [ctx.userId, ctx.userId])
+            handlerWithAuth({ params: idParams }, (_req, ctx) => [ctx.userId, ctx.userId])
         )
         // Not when the handler is created: there is no request yet.
         expect(context).not.toHaveBeenCalled()
@@ -166,7 +166,7 @@ describe('createHandler context', () => {
     })
 
     it("keeps concurrent requests' contexts apart", async () => {
-        const authHandler = createHandler({
+        const handlerWithAuth = createHandler({
             context: async (req) => {
                 const auth = getAuth(req)
                 // The first request finishes last.
@@ -177,7 +177,7 @@ describe('createHandler context', () => {
         const app = jsonApp()
         app.get(
             '/',
-            authHandler(async (req, ctx) => {
+            handlerWithAuth(async (req, ctx) => {
                 await tick()
                 return [req.get('x-user'), ctx.userId]
             })
@@ -370,7 +370,7 @@ describe('createHandler for a signed webhook', () => {
             }
         })
     )
-    const webhookHandler = createHandler({
+    const handlerWithWebhook = createHandler({
         context: (req: RawRequest) => {
             const expected = Buffer.from(sign(req.rawBody?.toString() ?? ''))
             const received = Buffer.from(req.get('x-signature') ?? '')
@@ -381,7 +381,7 @@ describe('createHandler for a signed webhook', () => {
     })
     app.post(
         '/webhook',
-        webhookHandler({ body: z.object({ event: z.string() }) }, (req, ctx) => ({
+        handlerWithWebhook({ body: z.object({ event: z.string() }) }, (req, ctx) => ({
             ...ctx,
             event: req.body.event
         }))
@@ -529,16 +529,16 @@ describe('handlers created separately', () => {
             return { event: 'paid' }
         })
         const auth = vi.fn(getAuth)
-        const authHandler = createHandler({ context: auth })
-        const webhookHandler = createHandler({ context: getWebhook })
+        const handlerWithAuth = createHandler({ context: auth })
+        const handlerWithWebhook = createHandler({ context: getWebhook })
         const app = jsonApp()
         app.get(
             '/me',
-            authHandler((_req, ctx) => ctx)
+            handlerWithAuth((_req, ctx) => ctx)
         )
         app.post(
             '/webhook',
-            webhookHandler((_req, ctx) => ctx)
+            handlerWithWebhook((_req, ctx) => ctx)
         )
 
         expect((await request(app).get('/me').set('x-user', 'ada')).body.data).toEqual({
@@ -609,20 +609,17 @@ describe('createHandler mistakes fail at startup', () => {
     })
 })
 
-describe('everything else is the same as asyncValidatorHandler', () => {
+describe('everything else is the same as apiHandler', () => {
     type Func = (req: Request, res: Response, next: NextFunction) => unknown
     const withContext = createHandler({ context: async () => ({ userId: 'ada' }) })
     /** The same function and schemas, through each API. */
     const both = (func: Func, schemas?: RequestSchemas) =>
         schemas
             ? [
-                  asyncValidatorHandler(schemas, func as never),
+                  apiHandler(schemas, func as never),
                   withContext(schemas, (req, _ctx, res, next) => func(req as never, res, next))
               ]
-            : [
-                  asyncValidatorHandler(func),
-                  withContext((req, _ctx, res, next) => func(req, res, next))
-              ]
+            : [apiHandler(func), withContext((req, _ctx, res, next) => func(req, res, next))]
 
     const call = async (register: (app: express.Express) => void, send: object = {}) => {
         const app = jsonApp()
@@ -718,10 +715,10 @@ describe('everything else is the same as asyncValidatorHandler', () => {
     })
 })
 
-describe('asyncValidatorHandler without schemas', () => {
+describe('apiHandler without schemas', () => {
     it('still calls the function in the same tick as Express', () => {
         const func = vi.fn()
-        void asyncValidatorHandler(func)({} as Request, { status: vi.fn() } as never, vi.fn())
+        void apiHandler(func)({} as Request, { status: vi.fn() } as never, vi.fn())
         expect(func).toHaveBeenCalledTimes(1)
     })
 })

@@ -70,12 +70,12 @@ setResponseOptions({ onServerError: logServerError })
 **Add fields** once the request has them, for example after authentication. Every later entry of the request has them, including its final entry:
 
 \`\`\`ts
-import { asyncValidatorHandler } from '@qnx/response'
+import { apiHandler } from '@qnx/response'
 import { addLogContext } from '@qnx/winston'
 
 // Mounted with app.use(), so returning nothing continues to the next handler.
 app.use(
-    asyncValidatorHandler(async (req) => {
+    apiHandler(async (req) => {
         req.auth = await verifyToken(req.get('authorization'))
         addLogContext({ userId: req.auth.userId })
     })
@@ -232,13 +232,13 @@ setResponseOptions({ onServerError: logServerError })
 app.use(requestLogger)
 \`\`\`
 
-### Logging inside asyncValidatorHandler (@qnx/response)
+### Logging inside apiHandler (@qnx/response)
 Entries get the request's \`requestId\`, \`method\` and \`path\` without passing \`req\`:
 \`\`\`ts
-import { asyncValidatorHandler } from '@qnx/response'
+import { apiHandler } from '@qnx/response'
 import { logger } from '@qnx/winston'
 
-router.post('/items', asyncValidatorHandler(async (req) => {
+router.post('/items', apiHandler(async (req) => {
     const item = await createItem(req.body)
     logger.info('Item created', { id: item.id })
     return item

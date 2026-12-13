@@ -6,7 +6,7 @@ import express from 'express'
 import { z } from 'zod'
 import * as errors from '@qnx/errors'
 import { ConflictError, ForbiddenError, NotFoundError, TooManyRequestsError, UnauthenticatedUserError, ValidationError } from '@qnx/errors'
-import { apiErrorHandler, asyncValidatorHandler, initializeApiResponse, notFoundHandler, setResponseOptions } from '@qnx/response'
+import { apiErrorHandler, apiHandler, initializeApiResponse, notFoundHandler, setResponseOptions } from '@qnx/response'
 import { ApiErrorResponse, ApiResponse, ApiSuccessResponse, isApiErrorResponse } from '@qnx/client'
 import { builtInErrorCodes } from './builtInErrorCodes'
 
@@ -18,26 +18,26 @@ beforeAll(async () => {
     setResponseOptions({ onServerError: () => undefined })
     const app = express()
     app.use(express.json())
-    app.get('/users/:id', asyncValidatorHandler(async (req) => {
+    app.get('/users/:id', apiHandler(async (req) => {
         if (req.params['id'] === '0') throw new NotFoundError('No such user.')
         return { id: Number(req.params['id']), name: 'Ada' }
     }))
-    app.post('/users', asyncValidatorHandler({ body: z.object({ email: z.email(), name: z.string().min(2) }) }, async (req) =>
+    app.post('/users', apiHandler({ body: z.object({ email: z.email(), name: z.string().min(2) }) }, async (req) =>
         initializeApiResponse().setStatusCode(201).setData(req.body).setMessage('User created.')
     ))
-    app.put('/users/:id', asyncValidatorHandler(async () => {
+    app.put('/users/:id', apiHandler(async () => {
         throw new ValidationError('Check the form.', { errors: { email: 'Email is invalid.', name: ['Too short.', 'Needs a letter.'] } })
     }))
-    app.get('/conflict', asyncValidatorHandler(async () => {
+    app.get('/conflict', apiHandler(async () => {
         throw new ConflictError('Email is taken.', { code: 'email_taken', errors: { email: 'Email is taken.' } })
     }))
-    app.get('/users', asyncValidatorHandler(async () =>
+    app.get('/users', apiHandler(async () =>
         initializeApiResponse().setData([{ id: 1, name: 'Ada' }]).setAdditional({ total: 41, page: 1 })
     ))
-    app.get('/admin', asyncValidatorHandler(async () => { throw new ForbiddenError('Admins only.') }))
-    app.get('/slow-down', asyncValidatorHandler(async () => { throw new TooManyRequestsError('Try again in a minute.') }))
-    app.get('/me', asyncValidatorHandler(async () => { throw new UnauthenticatedUserError('Session expired.') }))
-    app.get('/crash', asyncValidatorHandler(async () => { throw new Error('db password is wrong') }))
+    app.get('/admin', apiHandler(async () => { throw new ForbiddenError('Admins only.') }))
+    app.get('/slow-down', apiHandler(async () => { throw new TooManyRequestsError('Try again in a minute.') }))
+    app.get('/me', apiHandler(async () => { throw new UnauthenticatedUserError('Session expired.') }))
+    app.get('/crash', apiHandler(async () => { throw new Error('db password is wrong') }))
     app.use(notFoundHandler)
     app.use(apiErrorHandler)
     server = app.listen(0)

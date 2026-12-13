@@ -23,10 +23,10 @@ interface Rule {
 
 const has = (text: string, pattern: RegExp) => pattern.test(text)
 
-/** Finds each function body passed to asyncValidatorHandler. */
+/** Finds each function body passed to apiHandler, or to asyncValidatorHandler, its old name. */
 function handlerBlocks({ structure }: MaskedSource) {
     const blocks: { index: number; start: number; end: number; body: string }[] = []
-    for (const match of limitedMatches(structure, /\basyncValidatorHandler\s*(?:<[^>]{0,200}>)?\s*\(/g)) {
+    for (const match of limitedMatches(structure, /\b(?:apiHandler|asyncValidatorHandler)\s*(?:<[^>]{0,200}>)?\s*\(/g)) {
         const open = match.index + match[0].length - 1
         const close = findClosingParen(structure, open)
         if (close === -1) continue
@@ -69,9 +69,9 @@ const removedResponseFixes: Record<string, string> = {
         'Throw ServerError from @qnx/errors, or return errorApiResponse(new ServerError(message)).',
     unauthenticateApiResponse: 'Throw UnauthenticatedUserError from @qnx/errors.',
     resourceRoute:
-        "Register each route explicitly: router.get('/', asyncValidatorHandler(list)), router.post(...), and so on.",
+        "Register each route explicitly: router.get('/', apiHandler(list)), router.post(...), and so on.",
     errorFormatter: 'Field errors are a plain { field: string[] } object now; build it directly.',
-    setCallback: 'Return a value, or call res yourself, from the asyncValidatorHandler function.',
+    setCallback: 'Return a value, or call res yourself, from the apiHandler function.',
     setServerError:
         'Throw ServerError, or set the onServerError and exposeServerError options with setResponseOptions.'
 }
@@ -132,7 +132,7 @@ export const reviewRules: Rule[] = [
     {
         package: 'response',
         check({ noComments }, report) {
-            if (has(noComments, /@qnx\/response/) || has(noComments, /asyncValidatorHandler/)) {
+            if (has(noComments, /@qnx\/response/) || has(noComments, /\b(?:apiHandler|asyncValidatorHandler)\b/)) {
                 forEachMatch(noComments, LEGACY_ROUTE, (match) => {
                     report(match.index, {
                         rule: 'route-without-async-handler',

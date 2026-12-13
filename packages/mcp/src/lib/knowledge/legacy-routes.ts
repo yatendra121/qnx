@@ -145,7 +145,7 @@ export function analyzeLegacyRoute(code: string): LegacyAnalysis {
 
     if (patterns.has('express-next')) {
         notes.add(
-            "`asyncValidatorHandler` never calls your app's error handler. If it logs errors, move that to `setResponseOptions({ onServerError })`, or keep `next(err)` in a catch block."
+            "`apiHandler` never calls your app's error handler. If it logs errors, move that to `setResponseOptions({ onServerError })`, or keep `next(err)` in a catch block."
         )
     }
     if (patterns.has('callback-query')) {
@@ -158,7 +158,7 @@ export function analyzeLegacyRoute(code: string): LegacyAnalysis {
         notes.add('Without the catch block, unexpected errors respond 500 with a safe message and are passed to `onServerError`, which logs them with console.error unless you set your own at startup. See get-response-docs { "pattern": "server-error" }.')
     }
     if (conversions.length > 0) {
-        notes.add('Add the imports each conversion uses: `asyncValidatorHandler`, `initializeApiResponse` and `ApiResponse` from `@qnx/response`, and error classes from `@qnx/errors`.')
+        notes.add('Add the imports each conversion uses: `apiHandler`, `initializeApiResponse` and `ApiResponse` from `@qnx/response`, and error classes from `@qnx/errors`.')
     }
 
     return { patterns: [...patterns], conversions, notes: [...notes] }

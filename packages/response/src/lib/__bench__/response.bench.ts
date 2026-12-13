@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { ApiError, InvalidValueError, ValidationError } from '@qnx/errors'
 import type { NextFunction, Request as ExRequest, Response as ExResponse } from 'express'
 import {
-    asyncValidatorHandler,
+    apiHandler,
     errorApiResponse,
     initializeApiResponse,
     notFoundHandler,
@@ -80,12 +80,12 @@ test('send an error response', async ({ bench }) => {
     )
 })
 
-test('asyncValidatorHandler', async ({ bench }) => {
-    const returnsData = asyncValidatorHandler(async () => user)
-    const returnsApiResponse = asyncValidatorHandler(async () =>
+test('apiHandler', async ({ bench }) => {
+    const returnsData = apiHandler(async () => user)
+    const returnsApiResponse = apiHandler(async () =>
         initializeApiResponse().setData(user).setMessage('User fetched.')
     )
-    const throwsApiError = asyncValidatorHandler(async () => {
+    const throwsApiError = apiHandler(async () => {
         throw new ApiError('Conflict detected.', { status: 409 })
     })
 
@@ -102,11 +102,11 @@ test('asyncValidatorHandler', async ({ bench }) => {
     )
 })
 
-test('asyncValidatorHandler with schemas', async ({ bench }) => {
+test('apiHandler with schemas', async ({ bench }) => {
     const body = z.object({ name: z.string(), email: z.email(), age: z.number().optional() })
     const params = z.object({ id: z.coerce.number() })
-    const plain = asyncValidatorHandler(async (r) => r.body)
-    const validated = asyncValidatorHandler({ body, params }, async (r) => r.body)
+    const plain = apiHandler(async (r) => r.body)
+    const validated = apiHandler({ body, params }, async (r) => r.body)
     // A fresh request each time, as Express creates one per request.
     const validReq = () =>
         ({

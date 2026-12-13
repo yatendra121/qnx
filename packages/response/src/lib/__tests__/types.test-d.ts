@@ -6,6 +6,7 @@ import * as zm from 'zod/mini'
 import {
     ApiResponse,
     apiErrorHandler,
+    apiHandler,
     asyncValidatorHandler,
     createHandler,
     errorApiResponse,
@@ -54,13 +55,18 @@ describe('public types', () => {
     })
 
     it('returns an Express request handler', () => {
-        expectTypeOf(asyncValidatorHandler(async () => 1)).toExtend<RequestHandler>()
-        expectTypeOf(
-            asyncValidatorHandler({ body: z.object({}) }, async () => 1)
-        ).toExtend<RequestHandler>()
-        expectTypeOf(asyncValidatorHandler(async () => 1)).toEqualTypeOf<AsyncHandler>()
+        expectTypeOf(apiHandler(async () => 1)).toExtend<RequestHandler>()
+        expectTypeOf(apiHandler({ body: z.object({}) }, async () => 1)).toExtend<RequestHandler>()
+        expectTypeOf(apiHandler(async () => 1)).toEqualTypeOf<AsyncHandler>()
         expectTypeOf(apiErrorHandler).toEqualTypeOf<ErrorRequestHandler>()
         expectTypeOf(notFoundHandler).toEqualTypeOf<RequestHandler>()
+    })
+
+    it('keeps the deprecated name with the same types', () => {
+        expectTypeOf(asyncValidatorHandler).toEqualTypeOf<typeof apiHandler>()
+        asyncValidatorHandler({ params: z.object({ id: z.coerce.number() }) }, async (req) => {
+            expectTypeOf(req.params).toEqualTypeOf<{ id: number }>()
+        })
     })
 
     it("types the validated request by the schemas' output", () => {
@@ -68,7 +74,7 @@ describe('public types', () => {
         const query = z.object({ page: z.coerce.number() })
         const params = z.object({ id: z.uuid() })
 
-        asyncValidatorHandler({ body, query, params }, async (req) => {
+        apiHandler({ body, query, params }, async (req) => {
             expectTypeOf(req.body).toEqualTypeOf<{ name: string; age: number }>()
             expectTypeOf(req.query).toEqualTypeOf<{ page: number }>()
             expectTypeOf(req.params).toEqualTypeOf<{ id: string }>()
@@ -79,20 +85,20 @@ describe('public types', () => {
         })
 
         // Parts without a schema keep Express's types.
-        asyncValidatorHandler({ body }, async (req) => {
+        apiHandler({ body }, async (req) => {
             expectTypeOf(req.query).toEqualTypeOf<Request['query']>()
             expectTypeOf(req.params).toEqualTypeOf<Request['params']>()
         })
 
         // zod/mini schemas work too.
-        asyncValidatorHandler({ body: zm.object({ email: zm.string() }) }, async (req) => {
+        apiHandler({ body: zm.object({ email: zm.string() }) }, async (req) => {
             expectTypeOf(req.body).toEqualTypeOf<{ email: string }>()
         })
     })
 
     it('keeps a custom request type next to the schemas', () => {
         type AuthRequest = Request & { user: { id: string } }
-        asyncValidatorHandler<{ body: z.ZodObject<{ name: z.ZodString }> }, AuthRequest>(
+        apiHandler<{ body: z.ZodObject<{ name: z.ZodString }> }, AuthRequest>(
             { body: z.object({ name: z.string() }) },
             async (req) => {
                 expectTypeOf(req.user).toEqualTypeOf<{ id: string }>()
@@ -104,7 +110,7 @@ describe('public types', () => {
 
     it('lets a validated request reach helpers typed with Request, when its params are strings', () => {
         const getTenant = (req: Request) => req.headers['x-tenant']
-        asyncValidatorHandler(
+        apiHandler(
             { body: z.object({ name: z.string() }), params: z.object({ id: z.string() }) },
             async (req) => {
                 getTenant(req)
@@ -114,9 +120,9 @@ describe('public types', () => {
 
     it('rejects schemas for other parts of the request', () => {
         // @ts-expect-error only body, query and params are validated
-        asyncValidatorHandler({ headers: z.object({}) }, async () => 1)
+        apiHandler({ headers: z.object({}) }, async () => 1)
         // @ts-expect-error a schema, not a plain object
-        asyncValidatorHandler({ body: { name: 'string' } }, async () => 1)
+        apiHandler({ body: { name: 'string' } }, async () => 1)
     })
 
     it('keeps the configuration functions', () => {
@@ -159,8 +165,8 @@ describe('public types', () => {
         expectTypeOf<ApiResponse>().not.toHaveProperty('setServerError')
         expectTypeOf<ApiResponse>().not.toHaveProperty('setError')
         // A handler doesn't have to be async.
-        void asyncValidatorHandler(() => ({ ok: true }))
-        void asyncValidatorHandler({ body: z.object({ a: z.string() }) }, (req) => req.body.a)
+        void apiHandler(() => ({ ok: true }))
+        void apiHandler({ body: z.object({ a: z.string() }) }, (req) => req.body.a)
     })
 
     it('rejects standard fields in setAdditional at compile time', () => {
@@ -184,7 +190,7 @@ describe('public types', () => {
         const schema: StandardSchemaV1 = {
             '~standard': { version: 1, vendor: 'x', validate: (value) => ({ value }) }
         }
-        asyncValidatorHandler({ body: schema }, (req) => {
+        apiHandler({ body: schema }, (req) => {
             expectTypeOf(req.body).toEqualTypeOf<unknown>()
         })
     })
@@ -273,15 +279,15 @@ describe('createHandler types', () => {
     })
 
     it('types every argument in both forms', () => {
-        const authHandler = createHandler({ context: getAuth })
+        const handlerWithAuth = createHandler({ context: getAuth })
 
-        const plain = authHandler((req, ctx, res, next) => {
+        const plain = handlerWithAuth((req, ctx, res, next) => {
             expectTypeOf(req).toEqualTypeOf<Request>()
             expectTypeOf(ctx).toEqualTypeOf<Auth>()
             expectTypeOf(res).toEqualTypeOf<Response>()
             expectTypeOf(next).toEqualTypeOf<NextFunction>()
         })
-        const validated = authHandler(
+        const validated = handlerWithAuth(
             { params, body: z.object({ name: z.string() }) },
             async (req, ctx, res, next) => {
                 expectTypeOf(req.params).toEqualTypeOf<{ id: number }>()
@@ -298,44 +304,44 @@ describe('createHandler types', () => {
     })
 
     it('accepts a function written elsewhere', () => {
-        const authHandler = createHandler({ context: getAuth })
+        const handlerWithAuth = createHandler({ context: getAuth })
         const show: ContextExecuteFun<ValidatedRequest<{ params: typeof params }>, Auth> = (
             req,
             ctx
         ) => [req.params.id, ctx.userId]
-        authHandler({ params }, show)
+        handlerWithAuth({ params }, show)
 
         type TenantRequest = Request & { tenant: string }
-        authHandler((req: TenantRequest, ctx) => [req.tenant, ctx.role])
-        authHandler((req: Request<{ slug: string }>, ctx) => {
+        handlerWithAuth((req: TenantRequest, ctx) => [req.tenant, ctx.role])
+        handlerWithAuth((req: Request<{ slug: string }>, ctx) => {
             expectTypeOf(req.params).toEqualTypeOf<{ slug: string }>()
             expectTypeOf(ctx).toEqualTypeOf<Auth>()
         })
     })
 
     it('rejects mistakes', () => {
-        const authHandler = createHandler({ context: getAuth })
+        const handlerWithAuth = createHandler({ context: getAuth })
         // @ts-expect-error context is required
         createHandler({})
         // @ts-expect-error context is a function, not a value
         createHandler({ context: { userId: '1' } })
         // @ts-expect-error the second argument is ctx, not res
-        authHandler((_req, res) => res.json({}))
+        handlerWithAuth((_req, res) => res.json({}))
         // @ts-expect-error not in the context
-        authHandler((_req, ctx) => ctx.email)
+        handlerWithAuth((_req, ctx) => ctx.email)
         // @ts-expect-error ctx isn't a Response
-        authHandler((_req: Request, res: Response) => res.end())
+        handlerWithAuth((_req: Request, res: Response) => res.end())
         // @ts-expect-error not the context's type
-        authHandler((_req, ctx: { email: string }) => ctx.email)
+        handlerWithAuth((_req, ctx: { email: string }) => ctx.email)
         // @ts-expect-error a function is needed next to the schemas
-        authHandler({ params })
+        handlerWithAuth({ params })
         // @ts-expect-error the schemas come first
-        authHandler((_req: Request, ctx: Auth) => ctx.userId, { params })
+        handlerWithAuth((_req: Request, ctx: Auth) => ctx.userId, { params })
         // @ts-expect-error schemas can be left out, not undefined
-        authHandler(undefined, () => 1)
+        handlerWithAuth(undefined, () => 1)
         // @ts-expect-error only body, query and params are validated
-        authHandler({ headers: params }, () => 1)
+        handlerWithAuth({ headers: params }, () => 1)
         // @ts-expect-error not in the schema
-        authHandler({ params }, (req) => req.params.slug)
+        handlerWithAuth({ params }, (req) => req.params.slug)
     })
 })

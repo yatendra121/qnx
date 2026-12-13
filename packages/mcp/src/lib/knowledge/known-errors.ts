@@ -263,7 +263,7 @@ try {
         patterns: [/Cannot (GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) \//],
         cause: "Express found no handler that answered. Usually the route isn't registered at this method and path: check the router's mount prefix and the HTTP method. On @qnx/response 0.x, a handler that returned nothing also called next() and ended here; in 1.0 a route that returns nothing sends 204 instead, and only app.use()/router.use() middleware continues the chain.",
         fix: 'Register the route at the path the client calls, add notFoundHandler for a JSON 404, and on 0.x return something from every path through the function.',
-        code: `router.delete('/items/:id', asyncValidatorHandler(async (req) => {
+        code: `router.delete('/items/:id', apiHandler(async (req) => {
     await Item.delete(req.params.id)
     // 1.0: returning nothing sends 204 No Content.
 }))
@@ -298,10 +298,10 @@ app.use(notFoundHandler)`,
     {
         id: 'handler-not-a-function',
         package: 'response',
-        title: 'asyncValidatorHandler was given something else',
-        patterns: [/(asyncValidatorHandler|handler from createHandler) needs a function/i,
+        title: 'apiHandler was given something else',
+        patterns: [/(apiHandler|asyncValidatorHandler|handler from createHandler) needs a function/i,
             /Provided parameter value is not a function/i],
-        cause: "asyncValidatorHandler received a value that isn't a function. A missing or misspelled import is the usual cause, because the value is undefined. In 1.0 it throws a TypeError when the route is registered, so the app fails at startup.",
+        cause: "apiHandler received a value that isn't a function. A missing or misspelled import is the usual cause, because the value is undefined. In 1.0 it throws a TypeError when the route is registered, so the app fails at startup.",
         fix: "Check the controller you pass in and how it's imported.",
         docs: 'get-response-docs { "pattern": "async-handler" }'
     },
@@ -310,8 +310,8 @@ app.use(notFoundHandler)`,
         package: 'response',
         title: 'A request schema is undefined',
         patterns: [/The (body|query|params) schema is undefined/i,
-            /(asyncValidatorHandler|handler from createHandler) takes \(handler\) or \(schemas, handler\)/i],
-        cause: 'The schemas passed to asyncValidatorHandler or a handler from createHandler are undefined, or come after the function. A circular import is the usual cause of an undefined schema. It would skip validation on every request, so the app fails at startup instead.',
+            /(apiHandler|asyncValidatorHandler|handler from createHandler) takes \(handler\) or \(schemas, handler\)/i],
+        cause: 'The schemas passed to apiHandler or a handler from createHandler are undefined, or come after the function. A circular import is the usual cause of an undefined schema. It would skip validation on every request, so the app fails at startup instead.',
         fix: 'Check how the schema is imported, and pass the schemas first. For a part that needs no validation, leave its key out: { body: undefined } is rejected, {} is not.',
         docs: 'get-response-docs { "pattern": "async-handler" }'
     },
@@ -329,7 +329,7 @@ app.use(notFoundHandler)`,
         package: 'response',
         title: 'Client receives serverError with a stack trace',
         patterns: [/"?serverError"?\s*:/, /serverError/],
-        cause: 'An error other than an ApiError, a ZodError or a body-parser error was thrown inside asyncValidatorHandler, and exposeServerError is turned on, so its name, message and stack were sent.',
+        cause: 'An error other than an ApiError, a ZodError or a body-parser error was thrown inside apiHandler, and exposeServerError is turned on, so its name, message and stack were sent.',
         fix: "Turn exposeServerError on only in development: setResponseOptions({ exposeServerError: process.env.NODE_ENV === 'development' }). Also convert known errors such as database errors with the mapError option, and throw ServerError or ApiError with a safe message for failures you expect.",
         docs: 'get-response-docs { "pattern": "server-error" }'
     },
