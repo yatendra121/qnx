@@ -1,3 +1,13 @@
+## 1.0.0-beta.4 (2026-12-13)
+
+### 🩹 Fixes
+
+- @qnx/response: asyncValidatorHandler is now called apiHandler. The old name still works as a deprecated alias of the same function. Errors thrown at startup for a mistake now say apiHandler. @qnx/mcp: docs and examples use apiHandler, and review-code and diagnose-error recognise both names ([998032e](https://github.com/yatendra121/qnx/commit/998032e))
+
+### ❤️ Thank You
+
+- yatendra121
+
 ## 1.0.0-beta.3 (2026-12-13)
 
 ### 🩹 Fixes
