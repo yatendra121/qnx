@@ -43,7 +43,8 @@ export interface ContextHandler<Context> {
  * and an error thrown is passed to `onServerError`.
  *
  * A response sent in another callback, such as `stream.pipe(res)`, must be returned
- * (`return stream.pipe(res)`), or the 204 is sent first.
+ * (`return stream.pipe(res)`), or the 204 is sent first. `res.sendFile`, `res.download` and
+ * `res.render` need no return: nothing more is sent after them.
  *
  * ```ts
  * router.get('/users/:id', apiHandler(async (req) => {
@@ -196,7 +197,10 @@ function toAsyncHandler(run: ExecuteFun<ExRequest>): AsyncHandler {
         }
 
         try {
+            const responding = watchDeferredResponse(res)
             const result = await run(req, res, onceNext)
+            // A file or view is still being sent: it owns the response, as `res` itself would.
+            if (result === undefined && responding()) return
             // Express sets req.route only for route handlers, so an `app.use` middleware that
             // returns nothing continues the chain instead of answering 204.
             if (result === undefined && req.route === undefined && !nextCalled) {
@@ -224,11 +228,42 @@ function toAsyncHandler(run: ExecuteFun<ExRequest>): AsyncHandler {
 }
 
 /**
+ * Express methods that send the response later, after reading a file or rendering a view, and
+ * return undefined. A function that calls one returns nothing, but must not get a 204 (or, as
+ * middleware, `next()`) before the file or view is sent.
+ */
+const deferredMethods = ['sendFile', 'download', 'render'] as const
+
+/**
+ * Notes whether the function calls `res.sendFile`, `res.download` or `res.render`, by wrapping
+ * them on this response only. Returns a function that tells whether one was called.
+ */
+function watchDeferredResponse(res: ExResponse): () => boolean {
+    let called = false
+    for (const name of deferredMethods) {
+        // A response Express didn't create, such as a test double, may not have them.
+        const original: unknown = res[name]
+        if (typeof original !== 'function') continue
+        Object.defineProperty(res, name, {
+            value(this: ExResponse, ...args: unknown[]) {
+                called = true
+                return (original as (...args: unknown[]) => unknown).apply(this, args)
+            },
+            writable: true,
+            enumerable: false,
+            configurable: true
+        })
+    }
+    return () => called
+}
+
+/**
  * Sends what the function returned:
  *
  * - an `ApiResponse` as built;
  * - `res` itself (`return res.json(...)`) is already sent;
- * - nothing, in a route: 204, unless it already responded without a `return`;
+ * - nothing, in a route: 204, unless it already responded without a `return` (a file or view
+ *   still being sent is handled before this);
  * - any other value as `data`.
  *
  * Nothing is sent after the function called next(): a later handler owns the response.

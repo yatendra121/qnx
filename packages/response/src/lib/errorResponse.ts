@@ -1,3 +1,4 @@
+import { STATUS_CODES } from 'node:http'
 import { ApiError, ValidationError } from '@qnx/errors'
 import type { ApiResponseErrors } from '@qnx/errors'
 import type { Request as ExRequest, Response as ExResponse } from 'express'
@@ -13,7 +14,9 @@ import { responseOptions } from './options'
  *
  * 1. `ApiError` and its subclasses: its status, message, field errors and code.
  * 2. A ZodError: 400 with the field errors, like a `ValidationError`.
- * 3. A 4xx error that is safe to show, such as body-parser's malformed JSON (400) or body too large (413).
+ * 3. A 4xx error from Express or its middleware (http-errors), such as body-parser's malformed JSON
+ *    (400) or body too large (413). A message that isn't safe to show (`expose: false`), such as
+ *    a missing file's path from `res.sendFile`, is replaced by the status text.
  * 4. The `mapError` option, when it returns an `ApiError`.
  * 5. Anything else: 500, like a `ServerError`, with the `serverErrorMessage` option.
  *
@@ -123,7 +126,12 @@ function describeError(error: unknown, req: ExRequest | undefined): ErrorReply {
         }
     }
     if (isClientHttpError(error)) {
-        return { status: error.status, message: error.message }
+        // An error that isn't safe to show, such as a missing file from res.sendFile, whose
+        // message has its path on the server, gets its status text: "Not Found".
+        return {
+            status: error.status,
+            message: error.expose ? error.message : STATUS_CODES[error.status]
+        }
     }
 
     const mapped = mapError(error, req)
@@ -211,16 +219,21 @@ function mapError(error: unknown, req: ExRequest | undefined): ApiError | undefi
 }
 
 /**
- * An http-errors error that is safe to show to the client: a 4xx `status` and `expose: true`.
- * body-parser throws these for malformed JSON (400) and bodies over the limit (413).
+ * A 4xx error from http-errors, which Express and its middleware use. body-parser throws these
+ * for malformed JSON (400) and bodies over the limit (413), and `res.sendFile` passes one to
+ * `next` for a missing file (404). Their `expose` says whether the message is safe to show; other
+ * libraries' errors with a `status`, such as an HTTP client's for an upstream 404, have no
+ * `expose` and stay a 500.
  */
-function isClientHttpError(error: unknown): error is { status: number; message: string } {
+function isClientHttpError(
+    error: unknown
+): error is { status: number; message: string; expose: boolean } {
     return (
         isObject(error) &&
-        error.expose === true &&
+        typeof error.expose === 'boolean' &&
         // An integer: any other status would make the error response itself throw.
-        Number.isInteger(error.status) &&
         typeof error.status === 'number' &&
+        Number.isInteger(error.status) &&
         error.status >= 400 &&
         error.status < 500 &&
         typeof error.message === 'string'

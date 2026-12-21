@@ -683,6 +683,7 @@ if (body.errorCode !== undefined) {
 | `undefined`, or nothing at all, in a route (`router.get`, `router.post`, ...) | `204 No Content` |
 | `undefined`, or nothing at all, in middleware mounted with `app.use()` or `router.use()` | The next handler runs, as if you had called `next()` |
 | Anything, after calling `next()` | Nothing is sent: the next matching route or middleware owns the response |
+| Anything, after calling `res.sendFile()`, `res.download()` or `res.render()` | Nothing more is sent: Express sends the file or view when it's ready. A missing file is a `404` |
 
 The function doesn't have to be `async`; a plain function's return value is handled the same way.
 
@@ -710,7 +711,7 @@ Every error is handled the same way, whether it's thrown inside `apiHandler` or 
 | `ValidationError`, `InvalidValueError` | 400 | `validation_failed`, with `errors` |
 | A `ZodError`, even from a second copy of zod | 400 | `validation_failed`, with `errors` |
 | Any other error from `@qnx/errors`, including your own `ApiError` subclasses | Its `status` | Its `code`, or the status text: 422 is `unprocessable_entity` |
-| A 4xx error marked safe to show, such as body-parser's malformed JSON or body too large | Its status (400, 413) | `bad_request`, `payload_too_large` |
+| A 4xx error from Express or its middleware, such as body-parser's malformed JSON or body too large | Its status (400, 413). An error not marked safe to show, such as a missing file from `res.sendFile()`, gets the status text as its message, such as `Not Found` | `bad_request`, `payload_too_large`, `not_found` |
 | An error your [`mapError`](#map-database-and-other-library-errors) turns into an `ApiError` | That error's status | That error's `code` |
 | Anything else | 500 | `server_error`, with `serverErrorMessage` as the message |
 

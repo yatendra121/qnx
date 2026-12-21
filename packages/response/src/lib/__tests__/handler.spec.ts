@@ -1,10 +1,15 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import express from 'express'
+import express4 from 'express4'
 import type { NextFunction, Request, Response } from 'express'
 import request from 'supertest'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { ApiError, UnauthenticatedUserError } from '@qnx/errors'
 import {
+    apiErrorHandler,
     apiHandler,
     asyncValidatorHandler,
     initializeApiResponse,
@@ -680,5 +685,138 @@ describe('apiHandler registration', () => {
         // map also passes the index and the array.
         const functions: Array<() => unknown> = [() => 1, () => 2]
         expect(functions.map(apiHandler as never)).toHaveLength(2)
+    })
+})
+
+describe('apiHandler with responses sent later: sendFile, download and render', () => {
+    let dir: string
+    let file: string
+    beforeAll(() => {
+        dir = mkdtempSync(join(tmpdir(), 'qnx-response-'))
+        file = join(dir, 'report.txt')
+        writeFileSync(file, 'report body')
+        writeFileSync(join(dir, 'hello.txt'), 'Hello, {name}!')
+    })
+    afterAll(() => rmSync(dir, { recursive: true, force: true }))
+
+    /** A view engine that answers later, as engines that read the template do. */
+    function withViews(app: express.Express) {
+        app.engine('txt', (path, options, callback) => {
+            setTimeout(() => {
+                const name = (options as { name?: string }).name ?? ''
+                callback(null, readFileSync(path, 'utf8').replace('{name}', name))
+            }, 5)
+        })
+        app.set('views', dir)
+        app.set('view engine', 'txt')
+        return app
+    }
+
+    describe.each([
+        ['Express 5', express],
+        ['Express 4', express4 as unknown as typeof express]
+    ])('%s', (_name, createApp) => {
+        it('sends the file a route returns from res.sendFile, not a 204', async () => {
+            const app = createApp()
+            app.get(
+                '/report',
+                apiHandler((_req, res) => res.sendFile(file))
+            )
+
+            const response = await request(app).get('/report')
+
+            expect(response.status).toBe(200)
+            expect(response.text).toBe('report body')
+        })
+
+        it('sends the file when res.sendFile is called without a return', async () => {
+            const app = createApp()
+            app.get(
+                '/report',
+                apiHandler(async (_req, res) => {
+                    await sleep(1)
+                    res.sendFile(file)
+                })
+            )
+
+            const response = await request(app).get('/report')
+
+            expect(response.status).toBe(200)
+            expect(response.text).toBe('report body')
+        })
+
+        it('sends a download as an attachment', async () => {
+            const app = createApp()
+            app.get(
+                '/report',
+                apiHandler((_req, res) => res.download(file, 'monthly.txt'))
+            )
+
+            const response = await request(app).get('/report')
+
+            expect(response.status).toBe(200)
+            // Express 4 quotes the file name, Express 5 doesn't.
+            expect(response.headers['content-disposition']).toMatch(
+                /^attachment; filename="?monthly\.txt"?$/
+            )
+            expect(response.text).toBe('report body')
+        })
+
+        it('sends a rendered view', async () => {
+            const app = withViews(createApp())
+            app.get(
+                '/hello',
+                apiHandler((_req, res) => res.render('hello', { name: 'Ada' }))
+            )
+
+            const response = await request(app).get('/hello')
+
+            expect(response.status).toBe(200)
+            expect(response.text).toBe('Hello, Ada!')
+        })
+
+        it('does not continue the chain from middleware that sends a file', async () => {
+            const later = vi.fn((_req: Request, res: Response) => res.json({ later: true }))
+            const app = createApp()
+            app.use(apiHandler((_req, res) => res.sendFile(file)))
+            app.use(later)
+
+            const response = await request(app).get('/anything')
+
+            expect(response.status).toBe(200)
+            expect(response.text).toBe('report body')
+            expect(later).not.toHaveBeenCalled()
+        })
+
+        it("passes a missing file's error to the error handler", async () => {
+            const app = createApp()
+            app.get(
+                '/missing',
+                apiHandler((_req, res) => res.sendFile(join(dir, 'nope.txt')))
+            )
+            app.use(apiErrorHandler)
+
+            const response = await request(app).get('/missing')
+
+            // Not the file's path on the server, which the error's own message has.
+            expect(response.body).toEqual({
+                message: 'Not Found',
+                error: 'Not Found',
+                errorCode: 'not_found'
+            })
+            expect(response.status).toBe(404)
+        })
+
+        it('still sends 204 for a route that returns nothing', async () => {
+            const app = createApp()
+            app.get(
+                '/empty',
+                apiHandler(() => undefined)
+            )
+
+            const response = await request(app).get('/empty')
+
+            expect(response.status).toBe(204)
+        })
     })
 })

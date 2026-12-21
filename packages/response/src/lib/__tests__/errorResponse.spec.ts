@@ -244,9 +244,36 @@ describe('body-parser errors', () => {
         })
     })
 
-    it('does not treat a 4xx that is not marked safe to show as a client error', async () => {
+    it("does not treat an error with a 4xx status but no expose, such as an HTTP client's, as a client error", async () => {
         const { status } = await get(() => Object.assign(new Error('secret'), { status: 400 }))
         expect(status).toBe(500)
+    })
+
+    it('sends the status text, not the message, for a 4xx http-error that is not safe to show', async () => {
+        const onServerError = vi.fn()
+        setResponseOptions({ onServerError })
+        const missing = Object.assign(new Error('ENOENT: no such file, stat /srv/app/secret.txt'), {
+            status: 404,
+            expose: false
+        })
+        expect(await get(() => missing)).toEqual({
+            status: 404,
+            body: { message: 'Not Found', error: 'Not Found', errorCode: 'not_found' }
+        })
+        await sleep(0)
+        // A 4xx is the client's, so it isn't logged as a server error.
+        expect(onServerError).not.toHaveBeenCalled()
+    })
+
+    it('treats a 5xx http-error as an unexpected error', async () => {
+        const { status, body } = await get(() =>
+            Object.assign(new Error('stream encoding should not be set'), {
+                status: 500,
+                expose: false
+            })
+        )
+        expect(status).toBe(500)
+        expect(body.errorCode).toBe('server_error')
     })
 })
 
