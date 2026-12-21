@@ -1,3 +1,13 @@
+## 1.0.0-beta.5 (2026-12-21)
+
+### 🩹 Fixes
+
+- @qnx/response: res.sendFile, res.download and res.render now work in apiHandler and createHandler handlers, which sent an empty 204 before the file or view. A 4xx error from Express that isn't safe to show, such as a missing file, now gets its own status with the status text as the message instead of a 500, and no longer reaches mapError ([7568349](https://github.com/yatendra121/qnx/commit/7568349))
+
+### ❤️ Thank You
+
+- yatendra121
+
 ## 1.0.0-beta.4 (2026-12-13)
 
 ### 🩹 Fixes
