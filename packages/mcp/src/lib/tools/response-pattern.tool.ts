@@ -337,7 +337,7 @@ router.delete('/:id', apiHandler({ params: idParams }, remove))`
 | --- | --- |
 | \`setData(data)\` | \`data\` |
 | \`setMessage(message)\` | \`message\` |
-| \`setStatusCode(code)\` | The HTTP status, 200-599. 200 by default, or 400 with field errors. Throws a \`RangeError\` for any other value |
+| \`setStatusCode(code)\` | The HTTP status, 200-599. Without it, the status set with \`res.status()\`, or 400 with field errors, or 200. Throws a \`RangeError\` for any other value |
 | \`setErrors(errors)\` | \`errors\`, one message or a list per field. Without a message, the first field error is the message |
 | \`setErrorCode(code)\` | \`errorCode\`, sent only from status 400. Without one, a 400 with field errors gets \`validation_failed\`, and other error responses a code from the status text |
 | \`setAdditional(fields)\` | Extra top-level fields; each call adds to the last. Throws a \`TypeError\` for \`data\`, \`message\`, \`error\`, \`errors\` or \`errorCode\` |

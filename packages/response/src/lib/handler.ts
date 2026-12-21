@@ -46,6 +46,8 @@ export interface ContextHandler<Context> {
  * (`return stream.pipe(res)`), or the 204 is sent first. `res.sendFile`, `res.download` and
  * `res.render` need no return: nothing more is sent after them.
  *
+ * Data is sent with the status set by `res.status(...)`, or 200.
+ *
  * ```ts
  * router.get('/users/:id', apiHandler(async (req) => {
  *     const user = await User.findById(req.params.id)
@@ -197,10 +199,10 @@ function toAsyncHandler(run: ExecuteFun<ExRequest>): AsyncHandler {
         }
 
         try {
-            const responding = watchDeferredResponse(res)
+            const deferred = watchDeferredResponse(res)
             const result = await run(req, res, onceNext)
             // A file or view is still being sent: it owns the response, as `res` itself would.
-            if (result === undefined && responding()) return
+            if (deferred.pending > 0 || (result === undefined && deferred.called)) return
             // Express sets req.route only for route handlers, so an `app.use` middleware that
             // returns nothing continues the chain instead of answering 204.
             if (result === undefined && req.route === undefined && !nextCalled) {
@@ -234,27 +236,55 @@ function toAsyncHandler(run: ExecuteFun<ExRequest>): AsyncHandler {
  */
 const deferredMethods = ['sendFile', 'download', 'render'] as const
 
+/** The calls a function made to `deferredMethods`. */
+interface DeferredResponse {
+    /** Whether it called one that didn't throw. */
+    called: boolean
+    /**
+     * How many calls may still send the response. A call with a callback is settled when the
+     * callback runs: the function may then return something else, such as a default for a missing
+     * file. A call without one never is, because Express itself sends the file, view or error.
+     */
+    pending: number
+}
+
 /**
- * Notes whether the function calls `res.sendFile`, `res.download` or `res.render`, by wrapping
- * them on this response only. Returns a function that tells whether one was called.
+ * Notes the function's calls to `res.sendFile`, `res.download` and `res.render`, by wrapping
+ * them on this response only.
  */
-function watchDeferredResponse(res: ExResponse): () => boolean {
-    let called = false
+function watchDeferredResponse(res: ExResponse): DeferredResponse {
+    const deferred: DeferredResponse = { called: false, pending: 0 }
     for (const name of deferredMethods) {
         // A response Express didn't create, such as a test double, may not have them.
         const original: unknown = res[name]
         if (typeof original !== 'function') continue
         Object.defineProperty(res, name, {
             value(this: ExResponse, ...args: unknown[]) {
-                called = true
-                return (original as (...args: unknown[]) => unknown).apply(this, args)
+                const settling = args.map((arg) =>
+                    typeof arg === 'function'
+                        ? function (this: unknown, ...results: unknown[]): unknown {
+                              deferred.pending--
+                              return arg.apply(this, results)
+                          }
+                        : arg
+                )
+                deferred.pending++
+                try {
+                    const result: unknown = original.apply(this, settling)
+                    deferred.called = true
+                    return result
+                } catch (error: unknown) {
+                    // Such as a relative path: nothing will be sent.
+                    deferred.pending--
+                    throw error
+                }
             },
             writable: true,
             enumerable: false,
             configurable: true
         })
     }
-    return () => called
+    return deferred
 }
 
 /**
@@ -262,16 +292,39 @@ function watchDeferredResponse(res: ExResponse): () => boolean {
  *
  * - an `ApiResponse` as built;
  * - `res` itself (`return res.json(...)`) is already sent;
- * - nothing, in a route: 204, unless it already responded without a `return` (a file or view
- *   still being sent is handled before this);
+ * - nothing, in a route: 204, unless it already responded without a `return`;
+ * - a stream is a mistake, reported as a 500;
  * - any other value as `data`.
  *
- * Nothing is sent after the function called next(): a later handler owns the response.
+ * Nothing is sent after the function called next(): a later handler owns the response. A file or
+ * view still being sent is handled before this.
  */
 function sendResult(res: ExResponse, result: unknown, nextCalled: boolean) {
-    if (nextCalled || result === res) return
-    if (result instanceof ApiResponse) result.send(res)
-    else if (result === undefined) {
-        if (!res.headersSent) res.status(204).end()
-    } else ApiResponse.getInstance().setData(result).send(res)
+    if (nextCalled || result === res || res.headersSent) return
+    if (result === undefined) {
+        res.status(204).end()
+        return
+    }
+    if (result instanceof ApiResponse) {
+        result.send(res)
+        return
+    }
+    if (isStream(result)) {
+        // Nothing will read it, so close what it holds open, such as a file.
+        result.destroy?.()
+        throw new TypeError(
+            'The handler returned a stream, which can\'t be sent as data. Use "return stream.pipe(res)".'
+        )
+    }
+    ApiResponse.getInstance().setData(result).send(res)
+}
+
+/**
+ * A Node.js stream. As JSON it would be its internal state, such as a file's path on the server,
+ * instead of its content.
+ */
+function isStream(value: unknown): value is { destroy?: () => unknown } {
+    if (typeof value !== 'object' || value === null) return false
+    const { pipe, on } = value as { pipe?: unknown; on?: unknown }
+    return typeof pipe === 'function' && typeof on === 'function'
 }

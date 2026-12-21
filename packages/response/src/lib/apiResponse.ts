@@ -57,7 +57,7 @@ export type ApiResponseBody<T = unknown> = ApiSuccessBody<T> | ApiErrorBody
  *   `'validation_failed'` for a 400 with field errors, or one from the status text, such as
  *   `'too_many_requests'` for 429.
  * - `errors` when set. Without a message, the first field error is the message, and without a
- *   status, the status is 400.
+ *   status, set here or on `res`, the status is 400.
  *
  * @template T - The type of the data included in the response.
  */
@@ -77,7 +77,7 @@ export class ApiResponse<T = unknown> {
         return typeof value === 'object' && value !== null && brand in value
     }
 
-    /** Unset until `setStatusCode`: 200, or 400 when there are field errors. */
+    /** Unset until `setStatusCode`: then `send` uses the status set on `res`, 400 or 200. */
     #statusCode: number | undefined
     /** A Map, so a `"__proto__"` field from parsed JSON is kept as a field, not a prototype. */
     #additionalData = new Map<string, unknown>()
@@ -143,7 +143,8 @@ export class ApiResponse<T = unknown> {
     }
 
     /**
-     * Sets the HTTP status code. Without it, the status is 200, or 400 when there are field errors.
+     * Sets the HTTP status code. Without it, the status is the one set by `res.status(...)`, or
+     * 400 when there are field errors, or 200.
      *
      * @param statusCode - An integer from 200 to 599.
      * @returns The current ApiResponse instance.
@@ -192,7 +193,9 @@ export class ApiResponse<T = unknown> {
         if (response.headersSent) return response
         // An empty object, such as errors collected from a loop that found none, is no errors.
         const errors = this.errors && Object.keys(this.errors).length > 0 ? this.errors : undefined
-        const status = this.#statusCode ?? (errors ? 400 : 200)
+        // Field errors are never sent as a success because of a status set earlier on `res`.
+        const status =
+            this.#statusCode ?? statusSetOn(response, errors ? 400 : 201) ?? (errors ? 400 : 200)
         // The standard fields always come in this order, whichever setter ran first: data,
         // message, error, errorCode, errors. Then a subclass's own fields, then setAdditional's.
         const body: Record<string, unknown> = {}
@@ -226,6 +229,17 @@ export class ApiResponse<T = unknown> {
         }
         return response.status(status).json(body)
     }
+}
+
+/**
+ * The status the handler set with `res.status(...)`. Undefined for 200, which every response
+ * starts with, for one below `min`, and for one that can't be sent, such as a test double's.
+ */
+function statusSetOn(response: ExResponse, min: number): number | undefined {
+    const status: unknown = response.statusCode
+    return typeof status === 'number' && Number.isInteger(status) && status >= min && status <= 599
+        ? status
+        : undefined
 }
 
 /**

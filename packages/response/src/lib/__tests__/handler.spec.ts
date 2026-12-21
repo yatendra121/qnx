@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createReadStream, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import express from 'express'
@@ -805,6 +805,181 @@ describe('apiHandler with responses sent later: sendFile, download and render', 
                 errorCode: 'not_found'
             })
             expect(response.status).toBe(404)
+        })
+
+        it('sends the file or view, not a value returned after calling the method', async () => {
+            const app = withViews(createApp())
+            app.get(
+                '/file',
+                apiHandler((_req, res) => {
+                    res.sendFile(file)
+                    return true
+                })
+            )
+            app.get(
+                '/download',
+                apiHandler((_req, res) => {
+                    res.download(file, () => undefined)
+                    return initializeApiResponse().setStatusCode(201)
+                })
+            )
+            app.get(
+                '/view',
+                apiHandler((_req, res) => {
+                    res.render('hello', { name: 'Ada' })
+                    return { ok: true }
+                })
+            )
+
+            expect((await request(app).get('/file')).text).toBe('report body')
+            expect((await request(app).get('/download')).text).toBe('report body')
+            expect((await request(app).get('/view')).text).toBe('Hello, Ada!')
+        })
+
+        it('sends a value returned after the callback ran, such as a default for a missing file', async () => {
+            const app = withViews(createApp())
+            for (const method of ['sendFile', 'download'] as const) {
+                app.get(
+                    `/${method}`,
+                    apiHandler(async (_req, res) => {
+                        const error = await new Promise((resolve) => {
+                            res[method](join(dir, 'nope.txt'), resolve)
+                        })
+                        return error ? { default: true } : undefined
+                    })
+                )
+            }
+            app.get(
+                '/html',
+                apiHandler(async (_req, res) => ({
+                    html: await new Promise((resolve) => {
+                        res.render('hello', { name: 'Ada' }, (_error, html) => resolve(html))
+                    })
+                }))
+            )
+
+            expect((await request(app).get('/sendFile')).body).toEqual({ data: { default: true } })
+            expect((await request(app).get('/download')).body).toEqual({ data: { default: true } })
+            expect((await request(app).get('/html')).body).toEqual({
+                data: { html: 'Hello, Ada!' }
+            })
+        })
+
+        it('sends what is returned after a call that threw', async () => {
+            const app = createApp()
+            app.get(
+                '/relative',
+                apiHandler((_req, res) => {
+                    try {
+                        res.sendFile('relative.txt')
+                    } catch {
+                        return 'fallback'
+                    }
+                })
+            )
+
+            expect((await request(app).get('/relative')).body).toEqual({ data: 'fallback' })
+        })
+
+        it('sends Content-Range with the 416 for a range outside the file', async () => {
+            const app = createApp()
+            app.get(
+                '/report',
+                apiHandler((_req, res) => res.sendFile(file))
+            )
+            app.use(apiErrorHandler)
+
+            const response = await request(app).get('/report').set('Range', 'bytes=99-')
+
+            expect(response.status).toBe(416)
+            expect(response.headers['content-range']).toBe('bytes */11')
+            expect(response.body.errorCode).toBe('range_not_satisfiable')
+        })
+
+        it('uses the status set with res.status for returned data', async () => {
+            const app = createApp()
+            app.get(
+                '/data',
+                apiHandler((_req, res) => {
+                    res.status(201)
+                    return { id: 1 }
+                })
+            )
+            app.get(
+                '/builder',
+                apiHandler((_req, res) => {
+                    res.status(202)
+                    return initializeApiResponse().setMessage('Queued.')
+                })
+            )
+            app.get(
+                '/explicit',
+                apiHandler((_req, res) => {
+                    res.status(202)
+                    return initializeApiResponse().setStatusCode(200).setData(1)
+                })
+            )
+            app.get(
+                '/errors',
+                apiHandler((_req, res) => {
+                    res.status(422)
+                    return initializeApiResponse().setErrors({ email: 'Taken.' })
+                })
+            )
+            app.get(
+                '/errors-success',
+                apiHandler((_req, res) => {
+                    res.status(201)
+                    return initializeApiResponse().setErrors({ email: 'Taken.' })
+                })
+            )
+            app.get(
+                '/nothing',
+                apiHandler((_req, res) => void res.status(202))
+            )
+            app.get(
+                '/throws',
+                apiHandler((_req, res) => {
+                    res.status(201)
+                    throw new ApiError('Taken.', { status: 409 })
+                })
+            )
+
+            const data = await request(app).get('/data')
+            expect([data.status, data.body]).toEqual([201, { data: { id: 1 } }])
+            const builder = await request(app).get('/builder')
+            expect([builder.status, builder.body]).toEqual([202, { message: 'Queued.' }])
+            expect((await request(app).get('/explicit')).status).toBe(200)
+            const errors = await request(app).get('/errors')
+            expect([errors.status, errors.body.errorCode]).toEqual([422, 'unprocessable_entity'])
+            // Field errors are never sent as a success.
+            expect((await request(app).get('/errors-success')).status).toBe(400)
+            expect((await request(app).get('/nothing')).status).toBe(204)
+            expect((await request(app).get('/throws')).status).toBe(409)
+        })
+
+        it('reports a returned stream as a 500 and closes it, but sends a piped one', async () => {
+            const onServerError = vi.fn()
+            setResponseOptions({ onServerError })
+            const stream = createReadStream(file)
+            const app = createApp()
+            app.get(
+                '/stream',
+                apiHandler(() => stream)
+            )
+            app.get(
+                '/piped',
+                apiHandler((_req, res) => createReadStream(file).pipe(res.type('txt')))
+            )
+
+            const response = await request(app).get('/stream')
+            expect(response.status).toBe(500)
+            expect(response.text).not.toContain('report.txt')
+            expect(stream.destroyed).toBe(true)
+            await vi.waitFor(() => expect(onServerError).toHaveBeenCalledOnce())
+            expect(onServerError.mock.calls[0]?.[0].message).toContain('return stream.pipe(res)')
+
+            expect((await request(app).get('/piped')).text).toBe('report body')
         })
 
         it('still sends 204 for a route that returns nothing', async () => {

@@ -15,8 +15,9 @@ import { responseOptions } from './options'
  * 1. `ApiError` and its subclasses: its status, message, field errors and code.
  * 2. A ZodError: 400 with the field errors, like a `ValidationError`.
  * 3. A 4xx error from Express or its middleware (http-errors), such as body-parser's malformed JSON
- *    (400) or body too large (413). A message that isn't safe to show (`expose: false`), such as
- *    a missing file's path from `res.sendFile`, is replaced by the status text.
+ *    (400), body too large (413) or a malformed URL parameter (400). A message that isn't safe to
+ *    show (`expose: false`), such as a missing file's path from `res.sendFile`, is replaced by the
+ *    status text.
  * 4. The `mapError` option, when it returns an `ApiError`.
  * 5. Anything else: 500, like a `ServerError`, with the `serverErrorMessage` option.
  *
@@ -27,7 +28,8 @@ import { responseOptions } from './options'
  *
  * Headers that describe the content the handler meant to send (`Content-Type`,
  * `Content-Disposition`, `ETag` and the like) are removed, and `Cache-Control` becomes `no-store`;
- * others, such as CORS headers, are kept. If the response has already started, the error can't
+ * others, such as CORS headers, are kept. Headers that a 4xx error from Express or its middleware
+ * asks for, such as `WWW-Authenticate`, are added. If the response has already started, the error can't
  * be sent: it is passed to `onServerError`, and an unfinished response is closed.
  *
  * @param response - The Express response object to send the response with.
@@ -53,6 +55,7 @@ export function errorApiResponse(response: ExResponse, error: unknown): ExRespon
     // The original error, not a mapped one, is what helps when reading the logs.
     if (reply.status >= 500) reportServerError(error, req)
     resetContentHeaders(response)
+    if (reply.headers) addErrorHeaders(response, reply.headers)
 
     const apiRes = ApiResponse.getInstance().setStatusCode(reply.status)
     if (reply.serverError) apiRes.setAdditional({ serverError: reply.serverError })
@@ -68,6 +71,8 @@ interface ErrorReply {
     message?: string
     errors?: ApiResponseErrors
     code?: string
+    /** Headers an http-error asks for, such as `WWW-Authenticate` for a 401. */
+    headers?: object
     /** An unexpected error's details, only with the `exposeServerError` option. */
     serverError?: { name?: string; message?: string; stack?: string }
 }
@@ -100,6 +105,29 @@ function resetContentHeaders(response: Partial<ExResponse>) {
 }
 
 /**
+ * Adds the headers an http-error asks for, as Express's own error handler does: `Content-Range`
+ * for a 416 from `res.sendFile`, or `WWW-Authenticate` for a 401. Those that describe the error's
+ * own body are skipped, because the body is this package's JSON.
+ */
+function addErrorHeaders(response: Partial<ExResponse>, headers: object) {
+    // A response Express didn't create, such as a test double, may have no header methods.
+    if (!response.setHeader) return
+    for (const [name, value] of Object.entries(headers) as Array<[string, unknown]>) {
+        if (bodyHeaders.has(name.toLowerCase())) continue
+        if (typeof value === 'string' || typeof value === 'number' || Array.isArray(value)) {
+            response.setHeader(name, value as string | number | string[])
+        }
+    }
+}
+
+const bodyHeaders: ReadonlySet<string> = new Set([
+    'content-type',
+    'content-length',
+    'content-encoding',
+    'transfer-encoding'
+])
+
+/**
  * Like `describeError`, but a thrown value that breaks it, such as an object whose `name` getter
  * throws, still gets a 500 instead of crashing the error handling.
  */
@@ -130,7 +158,8 @@ function describeError(error: unknown, req: ExRequest | undefined): ErrorReply {
         // message has its path on the server, gets its status text: "Not Found".
         return {
             status: error.status,
-            message: error.expose ? error.message : STATUS_CODES[error.status]
+            message: error.expose === false ? STATUS_CODES[error.status] : error.message,
+            headers: isObject(error.headers) ? error.headers : undefined
         }
     }
 
@@ -224,13 +253,17 @@ function mapError(error: unknown, req: ExRequest | undefined): ApiError | undefi
  * `next` for a missing file (404). Their `expose` says whether the message is safe to show; other
  * libraries' errors with a `status`, such as an HTTP client's for an upstream 404, have no
  * `expose` and stay a 500.
+ *
+ * The exception is a URL parameter that can't be decoded, such as `/users/%ZZ`: Express sets a
+ * `status` of 400 on the URIError, but no `expose`. Its message only quotes the parameter. A
+ * URIError from your own code has no `status`, and stays a 500.
  */
 function isClientHttpError(
     error: unknown
-): error is { status: number; message: string; expose: boolean } {
+): error is { status: number; message: string; expose?: boolean; headers?: unknown } {
     return (
         isObject(error) &&
-        typeof error.expose === 'boolean' &&
+        (typeof error.expose === 'boolean' || error instanceof URIError) &&
         // An integer: any other status would make the error response itself throw.
         typeof error.status === 'number' &&
         Number.isInteger(error.status) &&

@@ -205,7 +205,7 @@ router.get('/users/:id', apiHandler({ params: userParams }, async (req) => {
 }))
 ```
 
-For a status, a message or headers, return a builder from `initializeApiResponse()`. Set headers on `res` as usual:
+For a status, a message or extra fields, return a builder from `initializeApiResponse()`. Set headers on `res` as usual:
 
 ```ts
 router.post('/users', apiHandler({ body: createUser }, async (req, res) => {
@@ -239,6 +239,8 @@ router.get('/users', apiHandler({ query: listQuery }, async (req) => {
 { "data": [{ "id": 1, "name": "Ada", "email": "ada@example.com" }], "page": 1, "limit": 20, "total": 1 }
 ```
 
+A status you set with `res.status(201)` also applies to the data you return, unless the builder sets its own with `.setStatusCode()`.
+
 Return nothing from a route to send `204 No Content`, for example after a delete. See [the full list of return values](#what-the-handler-does-with-your-return-value).
 
 ### Validate the request
@@ -269,7 +271,9 @@ An invalid request gets a `400` with an error for each field, and your function 
 - `params`, `query` and `body` are all checked, so the client gets every error at once.
 - Nested fields have dotted keys, such as `address.city` or `tags.0`. An error about a whole part, such as a missing body, uses the part's name: `body`. Express 4's `express.json()` sets `req.body` to `{}` when there is no body, so there the client gets an error for each required field instead.
 - Async refinements work, for example to check that an email isn't taken.
-- A ZodError thrown inside your function, for example by `schema.parse()`, gets the same 400.
+- A ZodError thrown inside your function, for example by `schema.parse()`, gets the same 400. That suits the client's input, not your own data: for a response from another service or a config file, use `safeParse` and throw a `ServerError`, or the client gets a 400 with your internal field names, and nothing is logged.
+- A field that fails in two parts, such as `id` in both `params` and `query`, has both messages under one key. Use different names if the client must tell them apart.
+- Validate `query` and `body` once per request. The parsed values replace the originals, so a second handler with the same schema, after `next()`, validates values that are already converted and can reject a valid request.
 - A key other than `body`, `query` and `params`, or a schema that isn't a Standard Schema (such as zod before 3.24), throws a `TypeError` when the route is registered. So does a schema that is `undefined`, for example because of a circular import. For a schema you only need sometimes, leave the key out: `strict ? { body } : {}`.
 
 ### Throw errors
@@ -423,6 +427,7 @@ app.use(apiErrorHandler) // body-parser errors, next(error) and errors in plain 
 | Where the error comes from | Without `apiErrorHandler` | With it |
 | -------------------------- | ------------------------- | ------- |
 | Malformed JSON, or a body over the limit | Express's HTML error page | `400 bad_request`, `413 payload_too_large` |
+| A URL parameter that can't be decoded, such as `/users/%ZZ` | Express's HTML error page | `400 bad_request` |
 | `next(new NotFoundError())` in plain middleware | Express's HTML error page | `404 not_found` |
 | A plain middleware that throws | Express's HTML error page, with the stack in development | `500 server_error`, passed to `onServerError` |
 
@@ -678,18 +683,21 @@ if (body.errorCode !== undefined) {
 | You return | What happens |
 | ---------- | ------------ |
 | An `ApiResponse` (from `initializeApiResponse()`) | It's sent with its own status and fields |
-| Any other value, including `null`, `0` and `''` | `200 { "data": value }` |
+| Any other value, including `null`, `0` and `''` | `200 { "data": value }`, or the status you set with `res.status()` |
+| A stream | `500`, and `onServerError` is told to use `return stream.pipe(res)` |
 | `res` (for example `return res.status(202).send(...)`) | Nothing more is sent |
-| `undefined`, or nothing at all, in a route (`router.get`, `router.post`, ...) | `204 No Content` |
+| `undefined`, or nothing at all, in a route (`router.get`, `router.post`, ...) | `204 No Content`, whatever `res.status()` was set to |
 | `undefined`, or nothing at all, in middleware mounted with `app.use()` or `router.use()` | The next handler runs, as if you had called `next()` |
 | Anything, after calling `next()` | Nothing is sent: the next matching route or middleware owns the response |
-| Anything, after calling `res.sendFile()`, `res.download()` or `res.render()` | Nothing more is sent: Express sends the file or view when it's ready. A missing file is a `404` |
+| Anything, after calling `res.sendFile()`, `res.download()` or `res.render()` | Nothing more is sent: Express sends the file or view when it's ready. A missing file is a `404`. If you pass a callback, you handle its error: what you return after the callback has run is sent |
 
 The function doesn't have to be `async`; a plain function's return value is handled the same way.
 
 Express sets `req.route` when a route runs, which is how the two cases are told apart. It stays set afterwards, so middleware that runs after a matching route called `next()` is treated as a route: returning nothing sends the 204. Call `next()` yourself in middleware mounted after such a route.
 
 If you pass `next` to a callback that runs later, return a promise that waits for it; otherwise the 204 is sent first. The same goes for a response sent in a callback: `return stream.pipe(res)`, not just `stream.pipe(res)`.
+
+If you await a stream with `await pipeline(stream, res)`, a client that disconnects early rejects it with `ERR_STREAM_PREMATURE_CLOSE`, which goes to `onServerError`. A source stream that fails can have the same code, so it isn't hidden for you; lower its log level in `onServerError` if it's noisy.
 
 If a response has already been sent, later responses are ignored, so `ERR_HTTP_HEADERS_SENT` isn't raised. The first response wins.
 
@@ -711,7 +719,7 @@ Every error is handled the same way, whether it's thrown inside `apiHandler` or 
 | `ValidationError`, `InvalidValueError` | 400 | `validation_failed`, with `errors` |
 | A `ZodError`, even from a second copy of zod | 400 | `validation_failed`, with `errors` |
 | Any other error from `@qnx/errors`, including your own `ApiError` subclasses | Its `status` | Its `code`, or the status text: 422 is `unprocessable_entity` |
-| A 4xx error from Express or its middleware, such as body-parser's malformed JSON or body too large | Its status (400, 413). An error not marked safe to show, such as a missing file from `res.sendFile()`, gets the status text as its message, such as `Not Found` | `bad_request`, `payload_too_large`, `not_found` |
+| A 4xx error from Express or its middleware, such as body-parser's malformed JSON or body too large, or a malformed URL parameter (`/users/%ZZ`) | Its status (400, 413). An error not marked safe to show, such as a missing file from `res.sendFile()`, gets the status text as its message, such as `Not Found` | `bad_request`, `payload_too_large`, `not_found` |
 | An error your [`mapError`](#map-database-and-other-library-errors) turns into an `ApiError` | That error's status | That error's `code` |
 | Anything else | 500 | `server_error`, with `serverErrorMessage` as the message |
 
@@ -719,6 +727,7 @@ Every error is handled the same way, whether it's thrown inside `apiHandler` or 
 - For validation errors, `message` is the first field error. For other errors with field errors, such as a `ConflictError`, it's the error's own message.
 - Every 5xx calls [`onServerError`](#log-unexpected-errors).
 - Headers set for the response the handler meant to send are removed from the error response: `Content-Type`, `Content-Disposition`, `Content-Encoding`, `Content-Language`, `Content-Range`, `ETag`, `Last-Modified` and `Expires`. A `Cache-Control` header becomes `no-store`, so a CDN doesn't cache the error. Other headers, such as CORS, `Retry-After` or a request id, are kept.
+- Headers on a 4xx error from Express or its middleware (http-errors) are sent, such as `WWW-Authenticate` for a 401 or `Content-Range` for a 416.
 - Anything thrown gets a JSON response, even an object without a prototype or one whose getters throw.
 - If the error response can't be sent, for example because another middleware broke `res`, the error is passed to `next()`, so your Express error handler runs.
 
@@ -941,7 +950,7 @@ Express error middleware that sends errors the same way `apiHandler` does. Regis
 
 Creates a chainable response builder. Return the result from inside `apiHandler`. It's a shorthand for `ApiResponse.getInstance()` or `new ApiResponse()`. Pass a type to check what `setData` receives: `initializeApiResponse<User>().setData(user)`.
 
-The body follows [the response format](#-the-response-format): fields you don't set are left out, and headers you set on `res` are kept. The status is the one you set with `.setStatusCode()`, or without one, 200, or 400 when there are field errors, so a response with `errors` is never sent as a success.
+The body follows [the response format](#-the-response-format): fields you don't set are left out, and headers you set on `res` are kept. The status is the one you set with `.setStatusCode()`, or else with `res.status()`. Without either, it's 200, or 400 when there are field errors. A success status set with `res.status()` doesn't apply to field errors, so they aren't sent as a success by accident.
 
 Outside `apiHandler`, send it yourself with `.send(res)`:
 
@@ -971,7 +980,7 @@ initializeApiResponse().setErrors({ email: 'Email is already registered.' }).sen
 
 | Method                  | Description                          | Example                                        |
 | ----------------------- | ------------------------------------ | ---------------------------------------------- |
-| `.setStatusCode(code)`  | Sets the HTTP status code, an integer from 200 to 599; anything else throws a `RangeError` here. Defaults to 200, or 400 with field errors | `.setStatusCode(201)`                          |
+| `.setStatusCode(code)`  | Sets the HTTP status code, an integer from 200 to 599; anything else throws a `RangeError` here. Defaults to the status set with `res.status()`, then 400 with field errors, then 200 | `.setStatusCode(201)`                          |
 | `.setAdditional(data)`  | Adds top-level fields, such as pagination. Calling it again adds to the earlier fields. `data`, `message`, `error`, `errors` and `errorCode` throw a `TypeError`: use their own methods | `.setAdditional({ total: 42, page: 1 })`       |
 | `.send(res)`            | Sends the response as JSON. You don't need it when returning from `apiHandler`. Does nothing if a response was already sent. The builder isn't changed, so it can be sent again | `.send(res)`                                   |
 

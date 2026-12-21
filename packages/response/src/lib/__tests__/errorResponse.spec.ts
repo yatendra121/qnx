@@ -1,4 +1,5 @@
 import express from 'express'
+import express4 from 'express4'
 import type { Response } from 'express'
 import request from 'supertest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -265,6 +266,32 @@ describe('body-parser errors', () => {
         expect(onServerError).not.toHaveBeenCalled()
     })
 
+    it('sends the headers of a 4xx http-error, except those about its own body', async () => {
+        const app = express()
+        app.get(
+            '/',
+            apiHandler(() => {
+                throw Object.assign(new Error('Sign in first.'), {
+                    status: 401,
+                    expose: true,
+                    headers: {
+                        'WWW-Authenticate': 'Basic',
+                        'Content-Type': 'text/plain',
+                        'X-Invalid': null
+                    }
+                })
+            })
+        )
+
+        const response = await request(app).get('/')
+
+        expect(response.status).toBe(401)
+        expect(response.headers['www-authenticate']).toBe('Basic')
+        expect(response.headers['content-type']).toMatch(/^application\/json/)
+        expect(response.headers).not.toHaveProperty('x-invalid')
+        expect(response.body.message).toBe('Sign in first.')
+    })
+
     it('treats a 5xx http-error as an unexpected error', async () => {
         const { status, body } = await get(() =>
             Object.assign(new Error('stream encoding should not be set'), {
@@ -272,6 +299,40 @@ describe('body-parser errors', () => {
                 expose: false
             })
         )
+        expect(status).toBe(500)
+        expect(body.errorCode).toBe('server_error')
+    })
+})
+
+describe("a URL parameter that can't be decoded", () => {
+    it.each([
+        ['Express 4', express4 as unknown as typeof express],
+        ['Express 5', express]
+    ])('sends 400 in %s, without logging it or calling mapError', async (_, createApp) => {
+        const onServerError = vi.fn()
+        const mapError = vi.fn(() => undefined)
+        const handler = vi.fn()
+        setResponseOptions({ onServerError, mapError })
+        const app = createApp()
+        app.get('/users/:id', apiHandler(handler))
+        app.use(apiErrorHandler)
+
+        const { status, body } = await request(app).get('/users/%ZZ')
+        await sleep(5)
+
+        expect(status).toBe(400)
+        expect(body).toEqual({
+            message: "Failed to decode param '%ZZ'",
+            error: "Failed to decode param '%ZZ'",
+            errorCode: 'bad_request'
+        })
+        expect(handler).not.toHaveBeenCalled()
+        expect(onServerError).not.toHaveBeenCalled()
+        expect(mapError).not.toHaveBeenCalled()
+    })
+
+    it('keeps a URIError from your own code a 500', async () => {
+        const { status, body } = await get(() => decodeURIComponent('%ZZ'))
         expect(status).toBe(500)
         expect(body.errorCode).toBe('server_error')
     })
