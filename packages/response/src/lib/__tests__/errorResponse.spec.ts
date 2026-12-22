@@ -426,6 +426,18 @@ describe('mapError', () => {
         ])
     })
 
+    it.each([
+        ['rejects', () => Promise.reject(new Error('mapper failed'))],
+        ['resolves', () => Promise.resolve(new ConflictError('Taken.'))]
+    ])('reports an async mapper that %s, without an unhandled rejection', async (_, mapper) => {
+        const onServerError = vi.fn()
+        setResponseOptions({ mapError: mapper as never, onServerError })
+        expect((await get(uniqueViolation)).status).toBe(500)
+        await vi.waitFor(() => expect(onServerError).toHaveBeenCalledTimes(2))
+        const messages = onServerError.mock.calls.map(([error]) => (error as Error).message)
+        expect(messages).toContain('mapError must return an ApiError or undefined, not a Promise.')
+    })
+
     it('ignores a mapper result that is not an ApiError', async () => {
         setResponseOptions({ mapError: (() => new Error('not an ApiError')) as never })
         expect((await get(uniqueViolation)).status).toBe(500)

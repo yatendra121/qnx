@@ -284,7 +284,7 @@ Call `setResponseOptions` once, when the app starts. Only the options you pass a
 | Option | Default | Purpose |
 | --- | --- | --- |
 | `onServerError` | Logs with `console.error` | Receives each error sent as a 5xx, with its request |
-| `mapError` | None | Converts errors from other libraries |
+| `mapError` | None | Converts errors from other libraries. It can't be async |
 | `exposeServerError` | `false` | Adds the name, message and stack of an unexpected error to its response as `serverError`. For development only |
 | `serverErrorMessage` | `Something went wrong. Please try again.` | The message of a 500 for an unexpected error |
 

@@ -168,8 +168,10 @@ function readArguments<Func extends (...args: never[]) => unknown>(
         throw new TypeError(`${caller} needs a function to run for each request.`)
     }
     // Anything else without schemas is a mistake that would skip validation on every request,
-    // such as schemas that are undefined because of a circular import.
-    if (!schemas && (typeof schemasOrFunc !== 'function' || typeof maybeFunc === 'object')) {
+    // such as schemas that are undefined because of a circular import. So is a second function: the
+    // first may be a schema that can be called, such as ArkType's, passed without `{ body: ... }`.
+    const extra = typeof maybeFunc === 'object' || typeof maybeFunc === 'function'
+    if (!schemas && (typeof schemasOrFunc !== 'function' || extra)) {
         throw new TypeError(
             `${caller} takes (handler) or (schemas, handler), with schemas such as { body: schema }.`
         )
@@ -198,9 +200,11 @@ function toAsyncHandler(run: ExecuteFun<ExRequest>): AsyncHandler {
             const result = await run(req, res, onceNext)
             // A file or view is still being sent: it owns the response, as `res` itself would.
             if (late.pending > 0 || (late.called && result === undefined)) return
-            // Express sets req.route only for route handlers, so an `app.use` middleware that
-            // returns nothing continues the chain instead of answering 204.
-            if (result === undefined && req.route === undefined) {
+            // An `app.use` middleware that returns nothing continues the chain instead of
+            // answering 204. Express sets req.route for route handlers, but leaves it set for the
+            // middleware after a route that called next(), such as `app.all('*', auth)`. Those get
+            // the router's own next(), which is also req.next; route handlers get the route's.
+            if (result === undefined && (req.route === undefined || next === req.next)) {
                 if (!res.headersSent) onceNext()
                 return
             }
@@ -288,8 +292,7 @@ function sendResult(res: ExResponse, result: unknown, nextCalled: boolean) {
         return
     }
     if (isUnreadBody(result)) {
-        // Nothing will read it, so close what a Node.js stream holds open, such as a file.
-        result.destroy?.()
+        discardBody(result)
         throw new TypeError(
             'The handler returned a stream, fetch Response or Blob, which can\'t be sent as data. Use "return stream.pipe(res)", or return its content, such as "return response.json()".'
         )
@@ -297,21 +300,43 @@ function sendResult(res: ExResponse, result: unknown, nextCalled: boolean) {
     ApiResponse.getInstance().setData(result).send(res)
 }
 
+/** The members that tell the kinds of body apart, and those that close them. */
+interface UnreadBody {
+    pipe?: unknown
+    on?: (event: 'error', listener: () => void) => unknown
+    destroy?: () => unknown
+    getReader?: unknown
+    cancel?: () => unknown
+    arrayBuffer?: unknown
+    body?: { cancel?: () => unknown } | null
+}
+
 /**
  * A Node.js stream, web stream, fetch Response or Blob. As JSON it would be `{}` or its internal
  * state, such as a file's path on the server, instead of its content.
  */
-function isUnreadBody(value: unknown): value is { destroy?: () => unknown } {
+function isUnreadBody(value: unknown): value is UnreadBody {
     if (typeof value !== 'object' || value === null) return false
-    const body = value as {
-        pipe?: unknown
-        on?: unknown
-        getReader?: unknown
-        arrayBuffer?: unknown
-    }
+    const body = value as UnreadBody
     return (
         (typeof body.pipe === 'function' && typeof body.on === 'function') ||
         typeof body.getReader === 'function' ||
         typeof body.arrayBuffer === 'function'
     )
+}
+
+/** Closes what a body nothing will read holds open: a stream's file, or a fetch's connection. */
+function discardBody(body: UnreadBody) {
+    if (typeof body.pipe === 'function') {
+        // A file that doesn't exist fails only after this, and an 'error' event without a listener
+        // stops the process.
+        body.on?.('error', () => undefined)
+        body.destroy?.()
+        return
+    }
+    const webStream = typeof body.getReader === 'function' ? body : body.body
+    // Rejects for a stream that is already being read, which its reader then closes.
+    Promise.resolve()
+        .then(() => webStream?.cancel?.())
+        .catch(() => undefined)
 }

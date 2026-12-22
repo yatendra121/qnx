@@ -125,6 +125,26 @@ describe('apiHandler chain control', () => {
             expect(response.body).toEqual({ user: 'ada' })
         })
 
+        it.each([
+            ['Express 5', express],
+            ['Express 4', express4 as unknown as typeof express]
+        ])('continues after a route that called next(), in %s', async (_, createExpress) => {
+            const app = createExpress()
+            const router = createExpress.Router()
+            app.all(/.*/, (_req, _res, next) => next())
+            app.use(apiHandler(() => undefined))
+            router.use(apiHandler(() => undefined))
+            router.get('/found', (_req, res) => void res.json({ found: true }))
+            router.get(
+                '/nothing',
+                apiHandler(() => undefined)
+            )
+            app.use('/api', router)
+
+            expect((await request(app).get('/api/found')).body).toEqual({ found: true })
+            expect((await request(app).get('/api/nothing')).status).toBe(204)
+        })
+
         it('sends what it throws, and does not continue', async () => {
             const later = vi.fn((_req: Request, res: Response) => void res.json({}))
             const app = jsonApp()
@@ -672,7 +692,8 @@ describe('apiHandler registration', () => {
     it.each<[string, unknown[]]>([
         ['undefined schemas', [undefined, () => 1]],
         ['null schemas', [null, () => 1]],
-        ['schemas after the function', [() => 1, {}]]
+        ['schemas after the function', [() => 1, {}]],
+        ['a callable schema without { body }', [Object.assign(() => 1, z.string()), () => 1]]
     ])('rejects %s, which would skip validation', (_label, args) => {
         expect(() => (apiHandler as (...args: unknown[]) => unknown)(...args)).toThrow(
             new TypeError(
@@ -1001,6 +1022,47 @@ describe('apiHandler with responses sent later: sendFile, download and render', 
             expect(onServerError.mock.calls[0]?.[0].message).toContain('return stream.pipe(res)')
 
             expect((await request(app).get('/piped')).text).toBe('report body')
+        })
+
+        it('reports a returned stream of a missing file, without an uncaught exception', async () => {
+            let closed: Promise<unknown> | undefined
+            const app = createApp()
+            app.get(
+                '/',
+                apiHandler(() => {
+                    const stream = createReadStream(join(dir, 'missing.txt'))
+                    closed = new Promise((resolve) => stream.once('close', resolve))
+                    return stream
+                })
+            )
+
+            expect((await request(app).get('/')).status).toBe(500)
+            await closed
+        })
+
+        it('closes a returned web stream or fetch Response', async () => {
+            const cancel = vi.fn()
+            const locked = new ReadableStream()
+            locked.getReader()
+            const app = createApp()
+            app.get(
+                '/stream',
+                apiHandler(() => new ReadableStream({ cancel }))
+            )
+            app.get(
+                '/response',
+                apiHandler(() => new Response(new ReadableStream({ cancel })))
+            )
+            app.get(
+                '/locked',
+                apiHandler(() => locked)
+            )
+
+            expect((await request(app).get('/stream')).status).toBe(500)
+            expect((await request(app).get('/response')).status).toBe(500)
+            expect(cancel).toHaveBeenCalledTimes(2)
+            // Can't be cancelled, which must not be an unhandled rejection.
+            expect((await request(app).get('/locked')).status).toBe(500)
         })
 
         it.each([

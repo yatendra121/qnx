@@ -229,7 +229,13 @@ export function reportServerError(error: unknown, req: ExRequest | undefined) {
 function mapError(error: unknown, req: ExRequest | undefined): ApiError | undefined {
     if (!responseOptions.mapError) return undefined
     try {
-        const mapped = responseOptions.mapError(error, req)
+        const mapped: unknown = responseOptions.mapError(error, req)
+        if (mapped instanceof Promise) {
+            // JavaScript callers get no compile error for an async mapper. Unhandled, its rejection
+            // would stop the process.
+            mapped.catch(() => undefined)
+            throw new TypeError('mapError must return an ApiError or undefined, not a Promise.')
+        }
         return mapped instanceof ApiError ? mapped : undefined
     } catch (mapperError: unknown) {
         reportServerError(mapperError, req)
