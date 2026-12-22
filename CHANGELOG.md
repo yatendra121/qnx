@@ -1,3 +1,13 @@
+## 1.0.0-beta.6 (2026-12-22)
+
+### 🩹 Fixes
+
+- @qnx/response: fix two crashes of the whole process, from a handler that returned a stream of a missing file and from an async mapError that rejected. Middleware mounted with use() after a route that called next() now continues the chain instead of answering 204. A returned Error gets the same response as a thrown one, a returned stream, fetch Response or Blob is a 500 instead of a 200 with its internal state, and a URL parameter that can't be decoded is a 400 instead of a 500. Returned data uses the status set with res.status(), and 4xx http-errors keep their headers, such as WWW-Authenticate. setAdditional accepts values typed as an interface. The README is rewritten ([8595866](https://github.com/yatendra121/qnx/commit/8595866))
+
+### ❤️ Thank You
+
+- yatendra121
+
 ## 1.0.0-beta.5 (2026-12-21)
 
 ### 🩹 Fixes
