@@ -461,6 +461,16 @@ router.post('/users', apiHandler({ body: createUser }, async (req) => {
 }))
 ```
 
+- Some middleware's errors have no status either. `multer` (file uploads) reports a file that is too large as a `MulterError`, which would be a 500. Map it the same way. It reaches `mapError` through [`apiErrorHandler`](#global-error-handling):
+
+  ```ts
+  if (error instanceof multer.MulterError) {
+    return error.code === 'LIMIT_FILE_SIZE'
+      ? new ApiError('The file is too large.', { status: 413 })
+      : new BadRequestError(error.message)
+  }
+  ```
+
 - It's called only for errors that aren't already handled, so errors you throw from `@qnx/errors`, ZodErrors and body-parser errors never reach it.
 - It gets the request as its second argument.
 - Return `undefined` or `null` to leave the error as a 500. A value that isn't an `ApiError` is ignored the same way.
@@ -495,7 +505,7 @@ setResponseOptions({ onServerError: logServerError })
 app.use(requestLogger) // before your routes
 ```
 
-- It's called for every 5xx response: unexpected errors, a thrown `ServerError` or other 5xx `ApiError`, and a 5xx that `mapError` returns, with the original error. It isn't called for 4xx errors, except one that came [too late to send](#when-something-fails-after-the-response-has-started).
+- It's called for every error sent as a 5xx: unexpected errors, a thrown `ServerError` or other 5xx `ApiError`, and a 5xx that `mapError` returns, with the original error. It isn't called for a 5xx you build and return yourself with `.setStatusCode(503)`, which has no error to log, or for 4xx errors, except one that came [too late to send](#when-something-fails-after-the-response-has-started).
 - `error` is always an `Error`, so `error.stack` is safe to read. A thrown string or plain object is wrapped in one, with the original as `cause`.
 - `req` is the request that failed. It's `undefined` only for a response Express didn't create.
 - Without `onServerError`, the error is logged with `console.error`.
@@ -525,7 +535,7 @@ All options, set with `setResponseOptions`. Only the options you pass change, an
 
 | Option | Default | Effect |
 | ------ | ------- | ------ |
-| `onServerError` | `console.error` | Called with the error and request of each 5xx response. See [Log unexpected errors](#log-unexpected-errors) |
+| `onServerError` | `console.error` | Called with the error and request of each error sent as a 5xx. See [Log unexpected errors](#log-unexpected-errors) |
 | `mapError` | none | Turns other libraries' errors into an `ApiError`. See [Map database and other library errors](#map-database-and-other-library-errors) |
 | `exposeServerError` | `false` | Sends an unexpected error's `name`, `message` and `stack` as `serverError` |
 | `serverErrorMessage` | `"Something went wrong. Please try again."` | The `message` and `error` of a 500 for an unexpected error |
@@ -653,6 +663,14 @@ router.put('/me', requireAuth, apiHandler<{ body: typeof updateProfile }, AuthRe
 ))
 ```
 
+A helper typed `(req: Request)` doesn't accept a request whose schema converts `query` or `params`, for example to a number, because Express's own types only allow strings there. Ask for the part it uses instead:
+
+```ts
+const getTenant = (req: Pick<Request, 'headers'>) => req.headers['x-tenant']
+```
+
+Without a `params` schema, recent versions of `@types/express` 5 type `req.params.id` as `string | string[]`. A schema such as `z.object({ id: z.string() })` makes it a `string`.
+
 A schema that doesn't declare its types (they're optional in Standard Schema) gives `unknown`, never `any`.
 
 ### Read responses on the client
@@ -684,7 +702,9 @@ if (body.errorCode !== undefined) {
 | ---------- | ------------ |
 | An `ApiResponse` (from `initializeApiResponse()`) | It's sent with its own status and fields |
 | Any other value, including `null`, `0` and `''` | `200 { "data": value }`, or the status you set with `res.status()` |
+| An `Error`, such as `return new NotFoundError()` or a caught error | The same as if you had thrown it. To send one as data on purpose, use `.setData(error)` |
 | A stream | `500`, and `onServerError` is told to use `return stream.pipe(res)` |
+| A fetch `Response`, a `Blob` or a web stream | `500`, because as JSON it would be `{}`. Return its content, such as `return response.json()` |
 | `res` (for example `return res.status(202).send(...)`) | Nothing more is sent |
 | `undefined`, or nothing at all, in a route (`router.get`, `router.post`, ...) | `204 No Content`, whatever `res.status()` was set to |
 | `undefined`, or nothing at all, in middleware mounted with `app.use()` or `router.use()` | The next handler runs, as if you had called `next()` |

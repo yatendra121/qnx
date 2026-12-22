@@ -13,8 +13,9 @@ import {
 // Run with `pnpm bench` in packages/response.
 
 // A stand-in for Express's response. json() serializes the body like res.json does, so each
-// result includes the JSON cost a real response pays; the socket write isn't included.
-const res = {
+// result includes the JSON cost a real response pays; the socket write isn't included. The
+// methods that send later are here because apiHandler wraps them on every request.
+const responseMethods = {
     headersSent: false,
     req: undefined,
     status() {
@@ -23,8 +24,14 @@ const res = {
     json(body: unknown) {
         JSON.stringify(body)
         return this
-    }
-} as unknown as ExResponse
+    },
+    sendFile: () => undefined,
+    download: () => undefined,
+    render: () => undefined
+}
+// A new response each time, as Express creates one per request.
+const createRes = () => Object.create(responseMethods) as ExResponse
+const res = createRes()
 const req = {} as ExRequest
 const next: NextFunction = () => undefined
 
@@ -91,13 +98,13 @@ test('apiHandler', async ({ bench }) => {
 
     await bench.compare(
         bench('returns data', async () => {
-            await returnsData(req, res, next)
+            await returnsData(req, createRes(), next)
         }),
         bench('returns an ApiResponse', async () => {
-            await returnsApiResponse(req, res, next)
+            await returnsApiResponse(req, createRes(), next)
         }),
         bench('throws an ApiError', async () => {
-            await throwsApiError(req, res, next)
+            await throwsApiError(req, createRes(), next)
         })
     )
 })
@@ -118,13 +125,13 @@ test('apiHandler with schemas', async ({ bench }) => {
 
     await bench.compare(
         bench('no schemas', async () => {
-            await plain(validReq(), res, next)
+            await plain(validReq(), createRes(), next)
         }),
         bench('body + params, valid', async () => {
-            await validated(validReq(), res, next)
+            await validated(validReq(), createRes(), next)
         }),
         bench('body + params, invalid (400)', async () => {
-            await validated(invalidReq(), res, next)
+            await validated(invalidReq(), createRes(), next)
         })
     )
 })

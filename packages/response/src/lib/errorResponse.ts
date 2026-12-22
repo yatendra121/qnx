@@ -107,7 +107,7 @@ function resetContentHeaders(response: Partial<ExResponse>) {
 /**
  * Adds the headers an http-error asks for, as Express's own error handler does: `Content-Range`
  * for a 416 from `res.sendFile`, or `WWW-Authenticate` for a 401. Those that describe the error's
- * own body are skipped, because the body is this package's JSON.
+ * own body are skipped, because the body is this package's JSON, and so are those Node rejects.
  */
 function addErrorHeaders(response: Partial<ExResponse>, headers: object) {
     // A response Express didn't create, such as a test double, may have no header methods.
@@ -115,7 +115,12 @@ function addErrorHeaders(response: Partial<ExResponse>, headers: object) {
     for (const [name, value] of Object.entries(headers) as Array<[string, unknown]>) {
         if (bodyHeaders.has(name.toLowerCase())) continue
         if (typeof value === 'string' || typeof value === 'number' || Array.isArray(value)) {
-            response.setHeader(name, value as string | number | string[])
+            try {
+                response.setHeader(name, value as string | number | string[])
+            } catch {
+                // An invalid name or value, such as one with a line break. The error itself matters
+                // more: throwing here would send Express's HTML page instead.
+            }
         }
     }
 }

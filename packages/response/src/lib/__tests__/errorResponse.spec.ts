@@ -292,6 +292,27 @@ describe('body-parser errors', () => {
         expect(response.body.message).toBe('Sign in first.')
     })
 
+    it("skips a header Node rejects, instead of sending Express's HTML page", async () => {
+        const app = express()
+        app.get('/', (_req, _res, next) => {
+            next(
+                Object.assign(new Error('Sign in first.'), {
+                    status: 401,
+                    expose: true,
+                    headers: { 'X-Broken': 'a\nb', 'WWW-Authenticate': 'Basic' }
+                })
+            )
+        })
+        app.use(apiErrorHandler)
+
+        const response = await request(app).get('/')
+
+        expect(response.status).toBe(401)
+        expect(response.body.message).toBe('Sign in first.')
+        expect(response.headers['www-authenticate']).toBe('Basic')
+        expect(response.headers).not.toHaveProperty('x-broken')
+    })
+
     it('treats a 5xx http-error as an unexpected error', async () => {
         const { status, body } = await get(() =>
             Object.assign(new Error('stream encoding should not be set'), {

@@ -2,8 +2,9 @@ import type { ApiError } from '@qnx/errors'
 import type { Request as ExRequest } from 'express'
 
 /**
- * Called with an unexpected error, after its 500 response has been sent. What it returns is not
- * awaited, and if it throws or rejects, that error is ignored. `req` is the request that failed,
+ * Called with the error of a 5xx response, after it has been sent, or an error that came too late to
+ * be sent. What it returns is not awaited, and if it throws or rejects, both that error and the
+ * original go to `console.error`. `req` is the request that failed,
  * for example to log its id; it is undefined only for a response Express didn't create.
  */
 export type ServerErrorHandler = (error: Error, req: ExRequest | undefined) => unknown
@@ -26,7 +27,7 @@ export interface ResponseOptions {
      */
     exposeServerError?: boolean
     /**
-     * Called for errors that end as a 500, for example to log them. Pass `null` to remove it.
+     * Called for errors that end as a 5xx, for example to log them. Pass `null` to remove it.
      * Without it, the error is logged with `console.error`.
      */
     onServerError?: ServerErrorHandler | null

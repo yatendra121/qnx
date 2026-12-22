@@ -7,10 +7,11 @@ import type { NextFunction, Request, Response } from 'express'
 import request from 'supertest'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
-import { ApiError, UnauthenticatedUserError } from '@qnx/errors'
+import { ApiError, UnauthenticatedUserError, NotFoundError } from '@qnx/errors'
 import {
     apiErrorHandler,
     apiHandler,
+    createHandler,
     asyncValidatorHandler,
     initializeApiResponse,
     notFoundHandler,
@@ -980,6 +981,110 @@ describe('apiHandler with responses sent later: sendFile, download and render', 
             expect(onServerError.mock.calls[0]?.[0].message).toContain('return stream.pipe(res)')
 
             expect((await request(app).get('/piped')).text).toBe('report body')
+        })
+
+        it.each([
+            ['fetch Response', () => new Response('secret')],
+            ['fetch Response without a body', () => new Response(null)],
+            ['Blob', () => new Blob(['secret'])],
+            ['web stream', () => new Blob(['secret']).stream()]
+        ])('reports a returned %s as a 500', async (_, create) => {
+            const onServerError = vi.fn()
+            setResponseOptions({ onServerError })
+            const app = createApp()
+            app.get('/', apiHandler(create))
+
+            const response = await request(app).get('/')
+
+            expect(response.status).toBe(500)
+            expect(response.body.errorCode).toBe('server_error')
+            await vi.waitFor(() => expect(onServerError).toHaveBeenCalledOnce())
+            expect(onServerError.mock.calls[0]?.[0].message).toContain('return response.json()')
+        })
+
+        it('closes a returned web stream, unless something is reading it', async () => {
+            setResponseOptions({ onServerError: () => undefined })
+            const cancel = vi.fn()
+            const locked = new ReadableStream({ cancel })
+            locked.getReader()
+            const app = createApp()
+            app.get(
+                '/open',
+                apiHandler(() => new Response(new ReadableStream({ cancel })))
+            )
+            app.get(
+                '/locked',
+                apiHandler(() => locked)
+            )
+
+            expect((await request(app).get('/open')).status).toBe(500)
+            expect(cancel).toHaveBeenCalledOnce()
+            expect((await request(app).get('/locked')).status).toBe(500)
+            expect(cancel).toHaveBeenCalledOnce()
+        })
+
+        it('handles a returned error like a thrown one', async () => {
+            const onServerError = vi.fn()
+            setResponseOptions({ onServerError })
+            const secret = Object.assign(new Error('request failed'), {
+                config: { headers: { Authorization: 'Bearer secret' } }
+            })
+            const app = createApp()
+            app.get(
+                '/api-error',
+                apiHandler(async () => new NotFoundError('User not found.'))
+            )
+            app.get(
+                '/zod',
+                apiHandler(() => z.object({ name: z.string() }).safeParse({}).error)
+            )
+            app.get(
+                '/unexpected',
+                apiHandler(() => Promise.reject(secret).catch((error: unknown) => error))
+            )
+            app.get(
+                '/context',
+                createHandler({ context: () => 1 })(() => new NotFoundError())
+            )
+
+            const notFound = await request(app).get('/api-error')
+            expect(notFound.status).toBe(404)
+            expect(notFound.body).toEqual({
+                message: 'User not found.',
+                error: 'User not found.',
+                errorCode: 'not_found'
+            })
+            const invalid = await request(app).get('/zod')
+            expect(invalid.status).toBe(400)
+            expect(invalid.body.errors).toHaveProperty('name')
+            expect((await request(app).get('/context')).status).toBe(404)
+            expect(onServerError).not.toHaveBeenCalled()
+
+            const unexpected = await request(app).get('/unexpected')
+            expect(unexpected.status).toBe(500)
+            expect(unexpected.text).not.toContain('secret')
+            await vi.waitFor(() => expect(onServerError).toHaveBeenCalledOnce())
+            expect(onServerError.mock.calls[0]?.[0]).toBe(secret)
+        })
+
+        it('reports an error returned after next(), without sending it', async () => {
+            const onServerError = vi.fn()
+            setResponseOptions({ onServerError })
+            const error = new NotFoundError()
+            const app = createApp()
+            app.use(
+                apiHandler((_req, _res, next) => {
+                    next()
+                    return error
+                })
+            )
+            app.get('/', (_req, res) => void res.json({ ok: true }))
+
+            const response = await request(app).get('/')
+
+            expect(response.body).toEqual({ ok: true })
+            await vi.waitFor(() => expect(onServerError).toHaveBeenCalledOnce())
+            expect(onServerError.mock.calls[0]?.[0]).toBe(error)
         })
 
         it('still sends 204 for a route that returns nothing', async () => {

@@ -46,7 +46,8 @@ export interface ContextHandler<Context> {
  * (`return stream.pipe(res)`), or the 204 is sent first. `res.sendFile`, `res.download` and
  * `res.render` need no return: nothing more is sent after them.
  *
- * Data is sent with the status set by `res.status(...)`, or 200.
+ * Data is sent with the status set by `res.status(...)`, or 200. A returned Error is handled like
+ * a thrown one.
  *
  * ```ts
  * router.get('/users/:id', apiHandler(async (req) => {
@@ -293,13 +294,17 @@ function watchDeferredResponse(res: ExResponse): DeferredResponse {
  * - an `ApiResponse` as built;
  * - `res` itself (`return res.json(...)`) is already sent;
  * - nothing, in a route: 204, unless it already responded without a `return`;
- * - a stream is a mistake, reported as a 500;
+ * - an Error as if it had been thrown;
+ * - a stream, fetch Response or Blob is a mistake, reported as a 500;
  * - any other value as `data`.
  *
  * Nothing is sent after the function called next(): a later handler owns the response. A file or
  * view still being sent is handled before this.
  */
 function sendResult(res: ExResponse, result: unknown, nextCalled: boolean) {
+    // As data it would be a 200 with whatever fields the error has, such as the request headers an
+    // HTTP client attaches. First, so that an error after next() is logged, as a thrown one is.
+    if (result instanceof Error) throw result
     if (nextCalled || result === res || res.headersSent) return
     if (result === undefined) {
         res.status(204).end()
@@ -316,6 +321,14 @@ function sendResult(res: ExResponse, result: unknown, nextCalled: boolean) {
             'The handler returned a stream, which can\'t be sent as data. Use "return stream.pipe(res)".'
         )
     }
+    if (isWebBody(result)) {
+        const stream = result.body ?? result
+        // Rejects when something is already reading it, which then closes it.
+        stream.cancel?.().catch(() => undefined)
+        throw new TypeError(
+            'The handler returned a fetch Response, a Blob or a web stream, which can\'t be sent as data. Return its content, such as "return response.json()", or use "return Readable.fromWeb(stream).pipe(res)".'
+        )
+    }
     ApiResponse.getInstance().setData(result).send(res)
 }
 
@@ -327,4 +340,15 @@ function isStream(value: unknown): value is { destroy?: () => unknown } {
     if (typeof value !== 'object' || value === null) return false
     const { pipe, on } = value as { pipe?: unknown; on?: unknown }
     return typeof pipe === 'function' && typeof on === 'function'
+}
+
+interface WebStream {
+    cancel?: () => Promise<void>
+}
+
+/** A fetch Response, a Blob or a web ReadableStream. As JSON each is `{}`, without its content. */
+function isWebBody(value: unknown): value is WebStream & { body?: WebStream | null } {
+    if (typeof value !== 'object' || value === null) return false
+    const { arrayBuffer, getReader } = value as { arrayBuffer?: unknown; getReader?: unknown }
+    return typeof arrayBuffer === 'function' || typeof getReader === 'function'
 }
