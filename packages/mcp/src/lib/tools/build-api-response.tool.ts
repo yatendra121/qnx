@@ -17,13 +17,13 @@ type ProducedBy = {
 
 const producedByMap: Record<(typeof responseTypes)[number], ProducedBy> = {
     success: {
-        functions: ['initializeApiResponse', 'ApiResponse.getInstance'],
+        functions: ['initializeApiResponse'],
         example: `return initializeApiResponse().setData(data).setMessage('Saved successfully.')
 // A different status, such as 201 for a create
-return ApiResponse.getInstance().setStatusCode(201).setData(data)
+return initializeApiResponse().setStatusCode(201).setData(data)
 // or return a raw value (auto-wrapped in { data: ... })
 return { id: 1, name: 'Item' }`,
-        imports: ['initializeApiResponse', 'ApiResponse']
+        imports: ['initializeApiResponse']
     },
     'validation-error': {
         functions: ['throw ValidationError (recommended)', 'errorApiResponse (outside apiHandler)'],

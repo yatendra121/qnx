@@ -46,7 +46,7 @@ function convertSuccess(status: number, payload: string) {
     const keys = isObject ? [data && 'data', message && 'message'].filter(Boolean).length : 0
     const hasOtherKeys = isObject && payload.replace(/\s/g, '') !== '{}' && keys === 0
 
-    const start = status === 200 ? 'initializeApiResponse()' : `ApiResponse.getInstance().setStatusCode(${status})`
+    const start = `initializeApiResponse()${status === 200 ? '' : `.setStatusCode(${status})`}`
     let call = `return ${start}`
     if (hasOtherKeys) call += `.setData(${payload})`
     else {
@@ -137,7 +137,7 @@ export function analyzeLegacyRoute(code: string): LegacyAnalysis {
             line: lineOfIndex(code, match.index),
             original: match[0],
             becomes: status < 400
-                ? `return ApiResponse.getInstance().setStatusCode(${status}).setMessage('...')`
+                ? `return initializeApiResponse().setStatusCode(${status}).setMessage('...')`
                 : `throw new ApiError('...', { status: ${status} })`,
             note: `Keeps status ${status}. Express sent its status text as plain text; this sends JSON.`
         })
@@ -158,7 +158,7 @@ export function analyzeLegacyRoute(code: string): LegacyAnalysis {
         notes.add('Without the catch block, unexpected errors respond 500 with a safe message and are passed to `onServerError`, which logs them with console.error unless you set your own at startup. See get-response-docs { "pattern": "server-error" }.')
     }
     if (conversions.length > 0) {
-        notes.add('Add the imports each conversion uses: `apiHandler`, `initializeApiResponse` and `ApiResponse` from `@qnx/response`, and error classes from `@qnx/errors`.')
+        notes.add('Add the imports each conversion uses: `apiHandler` and `initializeApiResponse` from `@qnx/response`, and error classes from `@qnx/errors`.')
     }
 
     return { patterns: [...patterns], conversions, notes: [...notes] }

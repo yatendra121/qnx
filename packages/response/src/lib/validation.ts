@@ -89,14 +89,19 @@ export function assertRequestSchemas(caller: string, schemas: RequestSchemas) {
  */
 export async function validateRequest(req: ExRequest, schemas: RequestSchemas): Promise<void> {
     const failures: Array<[field: string, message: string]> = []
-    const values: Partial<Record<RequestPart, unknown>> = {}
+    const parsed: PropertyDescriptorMap = {}
 
     for (const part of requestParts) {
         const schema = schemas[part]
         if (!schema) continue
         const result = await schema['~standard'].validate(req[part])
         if (!result.issues) {
-            values[part] = result.value
+            parsed[part] = {
+                value: result.value,
+                writable: true,
+                enumerable: true,
+                configurable: true
+            }
             continue
         }
         // A failure without issues still fails: the part's raw value must not reach the function.
@@ -114,13 +119,5 @@ export async function validateRequest(req: ExRequest, schemas: RequestSchemas): 
     // types for these fields don't know them. Express 5 defines `query` as a getter on the
     // request prototype, so it can't be assigned: an own property on this request takes its
     // place, the same way for every part.
-    for (const part of requestParts) {
-        if (!(part in values)) continue
-        Object.defineProperty(req, part, {
-            value: values[part],
-            writable: true,
-            enumerable: true,
-            configurable: true
-        })
-    }
+    Object.defineProperties(req, parsed)
 }

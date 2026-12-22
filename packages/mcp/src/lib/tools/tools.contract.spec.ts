@@ -690,7 +690,7 @@ describe('transform-to-async-handler keeps behaviour (B4)', () => {
 })` })).text
 
         expect(created).toContain(
-            "ApiResponse.getInstance().setStatusCode(201).setData(order).setMessage('Order placed.')"
+            "initializeApiResponse().setStatusCode(201).setData(order).setMessage('Order placed.')"
         )
         expect(created).toContain('`callback-try-catch`')
         expect(notFound).toContain("throw new ApiError('No such order', { status: 404 })")
@@ -708,7 +708,7 @@ describe('transform-to-async-handler keeps behaviour (B4)', () => {
             `throw new UnauthenticatedUserError('Nope')`,
             `throw new ApiError('Bad', { status: 422, errors: { fieldName: ['Bad'] } })`,
             'return initializeApiResponse().setData({ users })',
-            `return ApiResponse.getInstance().setStatusCode(204).setMessage('...')`
+            `return initializeApiResponse().setStatusCode(204).setMessage('...')`
         ])
     })
 })

@@ -50,7 +50,7 @@ router.post('/users', async (req, res) => {
 })
 
 // AFTER: apiHandler — return data, throw errors, no res.json() needed
-import { apiHandler, ApiResponse } from '@qnx/response'
+import { apiHandler, initializeApiResponse } from '@qnx/response'
 
 router.get('/users', apiHandler(async (req) => {
     const rows = await db.query('SELECT * FROM users')
@@ -60,7 +60,7 @@ router.get('/users', apiHandler(async (req) => {
 router.post('/users', apiHandler(async (req) => {
     const user = await User.create(req.body)
     // The default status is 200, so a create has to ask for 201
-    return ApiResponse.getInstance().setStatusCode(201).setData(user).setMessage('Created.')
+    return initializeApiResponse().setStatusCode(201).setData(user).setMessage('Created.')
     // errors thrown here are caught automatically — no try/catch needed
 }))`
     },
@@ -106,7 +106,7 @@ router.get('/me', apiHandler(async (req, _res, next) => {
     },
     success: {
         description: 'Return a success response (HTTP 200). Raw return values are auto-wrapped in { data: ... }. Use initializeApiResponse() to include a message or control the shape.',
-        code: `import { initializeApiResponse, ApiResponse } from '@qnx/response'
+        code: `import { initializeApiResponse } from '@qnx/response'
 
 // Raw object → { data: { id: 1, name: 'Item' } }
 return { id: 1, name: 'Item' }
@@ -118,10 +118,10 @@ return initializeApiResponse().setData({ id: 1 }).setMessage('Created.')
 return initializeApiResponse().setMessage('Deleted.')
 
 // Custom status code
-return ApiResponse.getInstance().setStatusCode(201).setData(item)
+return initializeApiResponse().setStatusCode(201).setData(item)
 
 // Additional fields → { data: { id: 1 }, meta: { total: 10 } }
-return ApiResponse.getInstance()
+return initializeApiResponse()
     .setData({ id: 1 })
     .setAdditional({ meta: { total: 10 } })`
     },
@@ -321,7 +321,7 @@ router.delete('/:id', apiHandler({ params: idParams }, remove))`
 | \`apiHandler(fn)\`, \`apiHandler({ body, query, params }, fn)\` | Wraps a route or middleware: see handler-return-values. With schemas, validates the request first and types \`req\`: see zod-validation |
 | \`asyncValidatorHandler\` | The old name of \`apiHandler\`: the same function, deprecated. Versions before 1.0.0-beta.4 have only this name |
 | \`createHandler({ context })\` | Returns a version of \`apiHandler\` whose functions receive \`(req, ctx, res, next)\`: see handler-context |
-| \`initializeApiResponse()\` / \`ApiResponse.getInstance()\` | Starts a response |
+| \`initializeApiResponse()\` | Starts a response. \`new ApiResponse()\` and \`ApiResponse.getInstance()\` do the same |
 | \`setResponseOptions({ exposeServerError, onServerError, mapError, serverErrorMessage })\` | \`exposeServerError: true\` adds \`serverError\` with the name, message and stack to 500s; it's \`false\` by default. \`onServerError(error, req)\` is called for unexpected errors (type \`ServerErrorHandler\`). \`mapError(error, req)\` turns other libraries' errors into an \`ApiError\` (type \`ErrorMapper\`), and \`serverErrorMessage\` sets the 500 message. See server-error |
 | \`notFoundHandler\` | Express middleware that sends 404 \`{ message: 'Route not found.', error, errorCode: 'not_found' }\`: \`app.use(notFoundHandler)\` after your routes |
 | \`apiErrorHandler\` | Express error middleware that sends errors the way the handler does: \`app.use(apiErrorHandler)\` after your routes |
@@ -342,9 +342,9 @@ router.delete('/:id', apiHandler({ params: idParams }, remove))`
 | \`setErrorCode(code)\` | \`errorCode\`, sent only from status 400. Without one, a 400 with field errors gets \`validation_failed\`, and other error responses a code from the status text |
 | \`setAdditional(fields)\` | Extra top-level fields; each call adds to the last. Throws a \`TypeError\` for \`data\`, \`message\`, \`error\`, \`errors\` or \`errorCode\` |
 | \`send(res)\` | Sends it. Does nothing if a response was already sent. You don't need it when returning from \`apiHandler\` |`,
-        code: `import { ApiResponse } from '@qnx/response'
+        code: `import { initializeApiResponse } from '@qnx/response'
 
-return ApiResponse.getInstance()
+return initializeApiResponse()
     .setStatusCode(202)
     .setData({ jobId: 'abc' })
     .setMessage('Queued.')

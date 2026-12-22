@@ -46,11 +46,11 @@ router.get('/users', apiHandler(async (req) => {
         res.status(500).json({ error: err.message })
     }
 })`,
-        after: `import { apiHandler, ApiResponse } from '@qnx/response'
+        after: `import { apiHandler, initializeApiResponse } from '@qnx/response'
 
 router.post('/users', apiHandler(async (req) => {
     const user = await User.create(req.body)
-    return ApiResponse.getInstance().setStatusCode(201).setData(user).setMessage('Created.')
+    return initializeApiResponse().setStatusCode(201).setData(user).setMessage('Created.')
     // errors thrown here are caught automatically — no try/catch needed
 }))`,
         changes: [

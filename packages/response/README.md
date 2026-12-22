@@ -387,14 +387,14 @@ Without `next()`, middleware in a route sends a 204. In `app.use()` and `router.
 - A function with a `next` parameter must call it, or respond. Until then the request waits, so an authentication check can decide in a callback.
 - A function without one, such as `(req) => { req.startedAt = Date.now() }`, continues when it returns nothing.
 
-In middleware without `apiHandler`, send an error with `errorApiResponse`, or pass it to `next(error)`:
+In middleware without `apiHandler`, pass errors to `next`, and `apiErrorHandler` sends them:
 
 ```ts
 import type { RequestHandler } from 'express'
 
 const requireApiKey: RequestHandler = (req, res, next) => {
   if (!req.get('x-api-key')) {
-    errorApiResponse(res, new UnauthenticatedUserError('Send an API key.'))
+    next(new UnauthenticatedUserError('Send an API key.'))
     return
   }
   next()
@@ -429,7 +429,7 @@ Or annotate the request of one handler without schemas: `apiHandler(async (req: 
 | `apiHandler(fn)`, `apiHandler(schemas, fn)` | Wraps `fn(req, res, next)` as an Express handler. See [Handlers](#handlers) and [Validation](#validation) |
 | `createHandler({ context })` | Returns a handler like `apiHandler` that calls `fn(req, ctx, res, next)`. See [Give handlers the signed-in user](#give-handlers-the-signed-in-user) |
 | `initializeApiResponse<T>()` | Returns a new `ApiResponse<T>` |
-| `errorApiResponse(res, error)` | Sends the response for any error, where nothing would catch a thrown one |
+| `errorApiResponse(res, error)` | Sends the response for any error. For code that has `res` but can't throw or call `next(error)` |
 | `notFoundHandler` | Middleware that sends a 404, "Route not found.". Register it after your routes |
 | `apiErrorHandler` | Error middleware for errors outside `apiHandler`. Register it last |
 | `setResponseOptions(options)` | Sets the [options](#options) for every response |
@@ -439,7 +439,7 @@ Mistakes such as a schema that is `undefined`, a missing function or an option o
 
 ### `ApiResponse`
 
-Create one with `initializeApiResponse()`, `ApiResponse.getInstance()` or `new ApiResponse()`. Every method except `send` returns the builder.
+Create one with `initializeApiResponse()`; `new ApiResponse()` and `ApiResponse.getInstance()` do the same. Every method except `send` returns the builder. To send an error, throw one instead of setting `errors` and `errorCode` here: see [Errors](#errors).
 
 | Method | Description |
 | --- | --- |
@@ -452,6 +452,8 @@ Create one with `initializeApiResponse()`, `ApiResponse.getInstance()` or `new A
 | `send(res)` | Sends the response. Not needed when you return the builder from a handler |
 
 ### Types
+
+TypeScript infers these, so you rarely need to import one.
 
 | Type | Description |
 | --- | --- |

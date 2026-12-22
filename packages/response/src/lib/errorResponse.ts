@@ -58,7 +58,7 @@ export function errorApiResponse(response: ExResponse, error: unknown): ExRespon
     resetContentHeaders(response)
     if (reply.headers) addErrorHeaders(response, reply.headers)
 
-    const apiRes = ApiResponse.getInstance().setStatusCode(reply.status)
+    const apiRes = new ApiResponse().setStatusCode(reply.status)
     if (reply.serverError) apiRes.setAdditional({ serverError: reply.serverError })
     if (reply.message !== undefined) apiRes.setMessage(reply.message)
     if (reply.errors) apiRes.setErrors(reply.errors)
@@ -166,11 +166,6 @@ function describeError(error: unknown, req: ExRequest | undefined): ErrorReply {
     } catch {
         // A thrown value that can't be read, such as one whose `name` getter throws, is a 500 too.
     }
-    return unexpectedErrorReply(error)
-}
-
-/** The 500 for an error this package doesn't know. */
-function unexpectedErrorReply(error: unknown): ErrorReply {
     return {
         status: 500,
         code: 'server_error',

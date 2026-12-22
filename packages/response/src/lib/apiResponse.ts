@@ -199,9 +199,12 @@ export class ApiResponse<T = unknown> {
         if (response.headersSent) return response
         // An empty object, such as errors collected from a loop that found none, is no errors.
         const errors = this.errors && Object.keys(this.errors).length > 0 ? this.errors : undefined
-        // Field errors are never sent as a success because of a status set earlier on `res`.
-        const status =
-            this.#statusCode ?? statusSetOn(response, errors ? 400 : 201) ?? (errors ? 400 : 200)
+        // Field errors are never sent as a success because of a status set earlier on `res`. One
+        // that can't be sent, such as 700 or a test double's undefined, is ignored.
+        const lowest = errors ? 400 : 200
+        const onRes = response.statusCode
+        const isUsable = Number.isInteger(onRes) && onRes >= lowest && onRes <= 599
+        const status = this.#statusCode ?? (isUsable ? onRes : lowest)
         // The standard fields always come in this order, whichever setter ran first: data,
         // message, error, errorCode, errors. Then setAdditional's.
         const body: Record<string, unknown> = {}
@@ -220,15 +223,6 @@ export class ApiResponse<T = unknown> {
         if (errors) body.errors = errors
         return response.status(status).json({ ...body, ...this.#additionalData })
     }
-}
-
-/**
- * The status the handler set with `res.status(...)`. Undefined for 200, which every response
- * starts with, for one below `min`, and for one that can't be sent, such as a test double's.
- */
-function statusSetOn(response: ExResponse, min: number): number | undefined {
-    const status = response.statusCode
-    return Number.isInteger(status) && status >= min && status <= 599 ? status : undefined
 }
 
 /**
@@ -261,5 +255,5 @@ function toListPerField(errors: FieldErrors): ApiResponseErrors {
  * @returns A new instance of the ApiResponse class.
  */
 export function initializeApiResponse<T = unknown>() {
-    return ApiResponse.getInstance<T>()
+    return new ApiResponse<T>()
 }

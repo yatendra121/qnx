@@ -302,7 +302,7 @@ function sendResult(res: ExResponse, result: unknown, nextCalled: boolean) {
     if (nextCalled || result === res || res.headersSent) return
     if (result === undefined) {
         // `res.status(404)` and nothing more must not tell the client that the request succeeded.
-        if (res.statusCode >= 400) ApiResponse.getInstance().send(res)
+        if (res.statusCode >= 400) new ApiResponse().send(res)
         else res.status(204).end()
         return
     }
@@ -316,7 +316,7 @@ function sendResult(res: ExResponse, result: unknown, nextCalled: boolean) {
             'The handler returned a stream, fetch Response or Blob, which can\'t be sent as data. Use "await pipeline(stream, res)" from node:stream/promises, or return its content, such as "return response.json()".'
         )
     }
-    ApiResponse.getInstance().setData(result).send(res)
+    new ApiResponse().setData(result).send(res)
 }
 
 /** The members that tell the kinds of body apart, and those that close them. */
