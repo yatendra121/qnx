@@ -116,6 +116,10 @@ These compile and run, but behave differently. Check each one.
 | Errors could be sent with status 200 through `setErrorCodes` | Errors have their real status | Update clients that only read the body |
 | A thrown `ServerError` wasn't passed to the logger | Every 5xx goes to `onServerError` | Remove your own logging of `ServerError`s, or they're logged twice |
 | `.setAdditional()` replaced the fields of an earlier call | It adds to them | |
+| `.setAdditional({ data, message, ... })` filled a standard field you hadn't set | It throws a `TypeError` | Use `.setData()`, `.setMessage()` and the other methods |
+| `.setStatusCode()` accepted any number, and an invalid one failed when the response was sent | It throws a `RangeError` when called, for anything but an integer from 200 to 599 | |
+| A function that called `next()` and then returned a value or threw also sent a response | Nothing is sent after `next()`. A thrown error goes to `onServerError` | |
+| An error thrown after the response had started was dropped, and a half-sent response hung | It goes to `onServerError`, and an unfinished response is closed | |
 | `.setErrors()` without `.setStatusCode()` sent 200 | It sends 400. An empty object, `setErrors({})`, counts as no field errors and still sends 200 | |
 | `.setErrorCode()` on a success response sent `errorCode` | `errorCode` is sent only from status 400, so it always means an error | |
 | Responses were sent with `res.send()` | They're sent with `res.json()`, and a 204 with `res.end()` | Give hand-written `res` fakes in unit tests `status`, `json` and `end`, or test with supertest |
