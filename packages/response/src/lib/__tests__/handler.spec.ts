@@ -1185,3 +1185,183 @@ describe('apiHandler with responses sent later: sendFile, download and render', 
         })
     })
 })
+
+describe.each([
+    ['Express 5', express],
+    ['Express 4', express4 as unknown as typeof express]
+])('runtime edge cases in %s', (_, createExpress) => {
+    const onServerError = vi.fn()
+    const logged = () => onServerError.mock.calls.map(([error]) => (error as Error).message)
+
+    beforeEach(() => {
+        onServerError.mockClear()
+        setResponseOptions({ onServerError })
+    })
+
+    /** An app with one route, and both middlewares registered as the README shows. */
+    function appWith(...handlers: Parameters<typeof apiHandler>[0][]) {
+        const app = createExpress()
+        app.get('/', ...handlers.map((handler) => apiHandler(handler)))
+        app.use(notFoundHandler)
+        app.use(apiErrorHandler)
+        return app
+    }
+
+    it.each([
+        [401, 'unauthorized'],
+        [404, 'not_found'],
+        [503, 'service_unavailable']
+    ])(
+        'sends a status %s set with res.status as an error, not a 204',
+        async (status, errorCode) => {
+            const response = await request(appWith((_req, res) => void res.status(status))).get('/')
+
+            expect([response.status, response.body]).toEqual([status, { errorCode }])
+        }
+    )
+
+    it.each([
+        ['Transfer-Encoding', 'chunked'],
+        ['Trailer', 'Server-Timing']
+    ])('sends an error after the function set %s for a stream', async (name, value) => {
+        const app = appWith((_req, res) => {
+            res.setHeader(name, value)
+            throw new NotFoundError('Report not found.')
+        })
+
+        const response = await request(app).get('/')
+
+        expect([response.status, response.body.message]).toEqual([404, 'Report not found.'])
+        expect(response.headers[name.toLowerCase()]).toBeUndefined()
+        expect(logged()).toEqual([])
+    })
+
+    it('still sends an error in chunks when compression removes its length', async () => {
+        const app = createExpress()
+        app.use((_req, res, next) => {
+            const writeHead = res.writeHead.bind(res) as (...args: unknown[]) => Response
+            res.writeHead = ((...args: unknown[]) => {
+                res.removeHeader('Content-Length')
+                return writeHead(...args)
+            }) as typeof res.writeHead
+            next()
+        })
+        app.get(
+            '/',
+            apiHandler(() => {
+                throw new NotFoundError()
+            })
+        )
+
+        const response = await request(app).get('/')
+
+        expect(response.status).toBe(404)
+        expect(response.headers['transfer-encoding']).toBe('chunked')
+    })
+
+    it("sends an error with its own status text, not the function's", async () => {
+        const app = appWith((_req, res) => {
+            res.statusMessage = 'Report ready'
+            throw new NotFoundError()
+        })
+        const server = app.listen(0)
+        const { port } = server.address() as { port: number }
+
+        const response = await fetch(`http://localhost:${port}/`)
+        server.close()
+
+        expect([response.status, response.statusText]).toEqual([404, 'Not Found'])
+    })
+
+    it('sends a JSON 500 for a status message that Node rejects', async () => {
+        const app = appWith((_req, res) => {
+            res.statusMessage = 'Done \u2713'
+            return 'ok'
+        })
+
+        const response = await request(app).get('/')
+
+        expect([response.status, response.body.errorCode]).toEqual([500, 'server_error'])
+        expect(logged()).toEqual(['Invalid character in statusMessage'])
+    })
+
+    it('reports an error passed to next() after next()', async () => {
+        const app = appWith(
+            (_req, _res, next) => {
+                next()
+                next(new Error('session store is down'))
+            },
+            () => 'ok'
+        )
+
+        const response = await request(app).get('/')
+        await sleep(0)
+
+        expect(response.body).toEqual({ data: 'ok' })
+        expect(logged()).toEqual(['session store is down'])
+    })
+
+    it('reports an error that use() middleware passes to next() after returning', async () => {
+        const app = createExpress()
+        app.use(
+            apiHandler((_req, _res, next) => {
+                setTimeout(() => next(new UnauthenticatedUserError('Token expired.')), 5)
+            })
+        )
+        app.get('/', (_req, res) => void res.json('ok'))
+
+        await request(app).get('/')
+        await sleep(20)
+
+        expect(logged()).toEqual(['Token expired.'])
+    })
+
+    it('handles an error once when the function passes it to next() and throws it', async () => {
+        const failed = appWith(async (_req, _res, next) => {
+            const error = new Error('Failed.')
+            next(error)
+            throw error
+        })
+        const missing = appWith(async (_req, _res, next) => {
+            const error = new NotFoundError()
+            next(error)
+            next(error)
+            throw error
+        })
+
+        expect((await request(failed).get('/')).status).toBe(500)
+        expect((await request(missing).get('/')).status).toBe(404)
+        await sleep(0)
+
+        expect(logged()).toEqual(['Failed.'])
+    })
+
+    it("does not report next('route') after next()", async () => {
+        const app = appWith(
+            (_req, _res, next) => {
+                next()
+                next('route')
+                next('router')
+            },
+            () => 'ok'
+        )
+
+        expect((await request(app).get('/')).body).toEqual({ data: 'ok' })
+        await sleep(0)
+
+        expect(logged()).toEqual([])
+    })
+
+    it('finishes a response the function started before next(), without a 404 for it', async () => {
+        const app = appWith((_req, res, next) => {
+            res.write('first ')
+            setTimeout(() => res.end('second'), 10)
+            next()
+        })
+
+        const response = await request(app).get('/')
+
+        expect([response.status, response.text]).toEqual([200, 'first second'])
+        expect(logged()).toEqual([])
+    })
+})

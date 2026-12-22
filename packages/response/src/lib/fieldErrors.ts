@@ -28,8 +28,10 @@ export function groupFieldErrors(entries: Iterable<readonly [string, string]>): 
     return Object.fromEntries(grouped)
 }
 
-/** The first message of the first field, which an error response sends as `message`. */
+/**
+ * The first field error, which an error response sends as `message`. A field can have an empty
+ * list, as in `{ email: emailErrors, name: nameErrors }` when only the name is invalid.
+ */
 export function firstError(errors: ApiResponseErrors): string | undefined {
-    const firstKey = Object.keys(errors)[0]
-    return firstKey === undefined ? undefined : errors[firstKey]?.[0]
+    return Object.values(errors).find((messages) => messages?.length > 0)?.[0]
 }

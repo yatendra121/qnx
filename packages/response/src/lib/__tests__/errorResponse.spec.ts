@@ -976,6 +976,16 @@ describe('error edge cases', () => {
         expect(response.body.errorCode).toBe('server_error')
     })
 
+    it("sends a ValidationError's first field error when an earlier field has none", () => {
+        const errors = { email: [], name: ['Name is required.'] }
+
+        const { message } = errorApiResponseBody(
+            new ValidationError('Validation failed', { errors })
+        )
+
+        expect(message).toBe('Name is required.')
+    })
+
     it('gives a ZodError without issues a message', () => {
         const error = Object.assign(new Error(''), { name: 'ZodError', issues: [] })
 

@@ -135,7 +135,7 @@ In a frontend, [`@qnx/client`](https://github.com/yatendra121/qnx/tree/main/pack
 | --- | --- |
 | Any value, including `null` | `200 { "data": value }`, or the status set with `res.status()` |
 | `initializeApiResponse()` | The status, message and fields you set on it |
-| Nothing | `204 No Content`. In `app.use()` or `router.use()`, the next handler runs instead |
+| Nothing | `204 No Content`, or the error status set with `res.status()`. In `app.use()` or `router.use()`, the next handler runs instead |
 | `res`, such as `return res.redirect('/login')` | Nothing more is sent |
 
 For a status, a message or extra fields such as paging, return `initializeApiResponse()`:
@@ -175,6 +175,8 @@ app.get('/export', apiHandler(async (req, res) => {
 
 If the stream fails, `pipeline` closes the response and the error goes to `onServerError`. Don't use `stream.pipe(res)`: there, an error in the stream, such as a missing file, stops the server.
 
+A client that disconnects during the stream is an error for `pipeline` too, with the code `ERR_STREAM_PREMATURE_CLOSE`. Skip that code in `onServerError` if you don't want canceled downloads in your logs.
+
 To respond in a callback, return a promise that waits for it. Otherwise the 204 is sent first, and the callback's own response throws an error that stops the server.
 
 ## Validation
@@ -208,6 +210,7 @@ An invalid request gets a 400 with the errors of every field:
 
 - Nested fields have dotted keys, such as `address.city` or `tags.0`.
 - An error about a whole part, such as a body that is a list instead of an object, has the key `body`, `query` or `params`.
+- The parsed values replace `req.body`, `req.query` and `req.params` for later handlers too. `z.object()` removes the fields it doesn't list, so in middleware that checks only some of them, use `z.looseObject()`.
 - A ZodError you didn't catch, for example from `schema.parse()`, is sent as the same 400. For data that isn't the client's input, use `safeParse`.
 
 ### Types without a schema
@@ -379,7 +382,7 @@ app.delete('/users/:id', requireAdmin, apiHandler({ params: userParams }, async 
 }))
 ```
 
-Without `next()`, middleware in a route sends a 204. In `app.use()` and `router.use()` it continues anyway, as in 0.x.
+Without `next()`, middleware in a route sends a 204. In `app.use()` and `router.use()` it continues anyway, as in 0.x. So middleware that decides in a callback must return a promise that waits for it. Otherwise an authentication check, for example, lets the request through before it has checked it.
 
 In middleware without `apiHandler`, send an error with `errorApiResponse`, or pass it to `next(error)`:
 

@@ -80,7 +80,9 @@ interface ErrorReply {
 
 /**
  * Headers the handler set for the response it meant to send, which would mislabel the error:
- * a JSON error sent as `text/csv`, as a download, or with the ETag of other content.
+ * a JSON error sent as `text/csv`, as a download, or with the ETag of other content. The last two
+ * are for streams: with the `Content-Length` of a JSON body, clients reject the response for a
+ * `Transfer-Encoding`, and Node throws for a `Trailer`.
  */
 const contentHeaders = [
     'content-type',
@@ -90,18 +92,26 @@ const contentHeaders = [
     'content-range',
     'etag',
     'last-modified',
-    'expires'
+    'expires',
+    'transfer-encoding',
+    'trailer'
 ]
 
 /**
- * Removes the headers of the response the handler meant to send. Other headers, such as CORS,
- * `Retry-After` or a request id, are kept. A `Cache-Control` header becomes `no-store`, so an
- * error isn't cached by a CDN for as long as the content would have been.
+ * Removes the headers and status message of the response the handler meant to send. Other headers,
+ * such as CORS, `Retry-After` or a request id, are kept. A `Cache-Control` header becomes
+ * `no-store`, so an error isn't cached by a CDN for as long as the content would have been.
  */
 function resetContentHeaders(response: Partial<ExResponse>) {
     // Optional calls: a response Express didn't create, such as a test double, may lack them.
-    for (const header of contentHeaders) response.removeHeader?.(header)
+    for (const header of contentHeaders) {
+        // Only when set: after removeHeader('transfer-encoding'), Node no longer sends a body of
+        // unknown length in chunks, which the compression middleware needs.
+        if (response.hasHeader?.(header)) response.removeHeader?.(header)
+    }
     if (response.hasHeader?.('cache-control')) response.setHeader?.('cache-control', 'no-store')
+    // Empty, Node sends the status's own text. One that Node rejects would fail this response too.
+    if (response.statusMessage) response.statusMessage = ''
 }
 
 /**

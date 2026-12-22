@@ -39,9 +39,12 @@ export interface ContextHandler<Context> {
  * Turns an async function into an Express handler. What it returns is sent as the response, and
  * anything it throws becomes an error response, so no try/catch is needed.
  *
- * Returning nothing sends 204 No Content. Middleware calls `next()` to continue, as in plain
- * Express; after it, nothing is sent, and an error thrown is passed to `onServerError`. In
- * middleware mounted with `app.use` or `router.use`, returning nothing continues too, as in 0.x.
+ * Returning nothing sends 204 No Content, or the error status set by `res.status(...)`.
+ *
+ * Middleware calls `next()` to continue, as in plain Express; after it, nothing is sent, and an
+ * error thrown is passed to `onServerError`. In middleware mounted with `app.use` or `router.use`,
+ * returning nothing continues too, as in 0.x, so a check that ends in a callback needs a promise
+ * that waits for it.
  *
  * `res.sendFile`, `res.download` and `res.render` work as in plain Express. To send a stream, use
  * `await pipeline(stream, res)` from `node:stream/promises`: with `stream.pipe(res)`, an error in
@@ -189,10 +192,21 @@ function toAsyncHandler(run: ExecuteFun<ExRequest>): AsyncHandler {
         // The function may call next() itself, e.g. as middleware. Calling it again would run
         // later handlers twice, and a 204 would answer a request that another handler continues.
         let nextCalled = false
+        let nextError: unknown
         const onceNext: NextFunction = (err?: unknown) => {
-            if (nextCalled) return
+            if (nextCalled) {
+                // 'route' and 'router' aren't errors: they tell Express to skip handlers.
+                if (err && err !== 'route' && err !== 'router') reportLateError(err)
+                return
+            }
             nextCalled = true
+            nextError = err
             next(err)
+        }
+        // After next(), a later handler owns the response: sending an error here would race it.
+        // The error still goes to the logs, unless it is the one next() already passed on.
+        const reportLateError = (error: unknown) => {
+            if (!error || error !== nextError) reportServerError(error, req)
         }
 
         try {
@@ -210,10 +224,8 @@ function toAsyncHandler(run: ExecuteFun<ExRequest>): AsyncHandler {
             }
             sendResult(res, result, nextCalled)
         } catch (error: unknown) {
-            // After next(), a later handler owns the response: sending an error here would race
-            // it. The error still goes to the logs.
             if (nextCalled) {
-                reportServerError(error, req)
+                reportLateError(error)
                 return
             }
             try {
@@ -270,7 +282,8 @@ function trackLateResponse(res: ExResponse) {
  *
  * - an `ApiResponse` as built;
  * - `res` itself (`return res.json(...)`) is already sent;
- * - nothing, in a route: 204, unless it already responded without a `return`;
+ * - nothing, in a route: 204, or the error status it set, unless it already responded without a
+ *   `return`;
  * - an Error as if it had been thrown;
  * - a stream, fetch Response or Blob is a mistake, reported as a 500;
  * - any other value as `data`.
@@ -284,7 +297,9 @@ function sendResult(res: ExResponse, result: unknown, nextCalled: boolean) {
     if (result instanceof Error) throw result
     if (nextCalled || result === res || res.headersSent) return
     if (result === undefined) {
-        res.status(204).end()
+        // `res.status(404)` and nothing more must not tell the client that the request succeeded.
+        if (res.statusCode >= 400) ApiResponse.getInstance().send(res)
+        else res.status(204).end()
         return
     }
     if (result instanceof ApiResponse) {

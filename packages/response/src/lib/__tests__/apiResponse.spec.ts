@@ -149,6 +149,17 @@ describe('ApiResponse', () => {
         expect(sendBody(ApiResponse.getInstance().setErrors(errors)).errors).toBe(errors)
     })
 
+    it('uses the first field error as the message when an earlier field has none', () => {
+        const errors = { email: [], name: ['Name is required.'] }
+
+        expect(sendBody(ApiResponse.getInstance().setErrors(errors))).toEqual({
+            message: 'Name is required.',
+            error: 'Name is required.',
+            errorCode: 'validation_failed',
+            errors
+        })
+    })
+
     it('can be sent twice with the same body', () => {
         const response = ApiResponse.getInstance().setErrors({ a: 'b' }).setStatusCode(400)
         expect(sendBody(response)).toEqual(sendBody(response))
