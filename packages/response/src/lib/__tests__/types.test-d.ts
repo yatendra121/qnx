@@ -171,6 +171,13 @@ describe('public types', () => {
 
     it('rejects standard fields in setAdditional at compile time', () => {
         initializeApiResponse().setAdditional({ total: 1, page: 2 })
+        // A value typed as an interface, not only an object literal.
+        interface Paging {
+            page: number
+        }
+        initializeApiResponse().setAdditional({ page: 1 } as Paging)
+        // @ts-expect-error an interface can't have a standard field either
+        initializeApiResponse().setAdditional({ data: 1 } as { data: number } & Paging)
         // @ts-expect-error use setData
         initializeApiResponse().setAdditional({ data: 1 })
         // @ts-expect-error use setMessage
@@ -192,6 +199,20 @@ describe('public types', () => {
         }
         apiHandler({ body: schema }, (req) => {
             expectTypeOf(req.body).toEqualTypeOf<unknown>()
+        })
+    })
+
+    it("infers a schema's output after transforms, and through a generic helper", () => {
+        const body = z.object({ price: z.string().transform(Number), note: z.string().optional() })
+        apiHandler({ body }, (req) => {
+            expectTypeOf(req.body).toEqualTypeOf<{ price: number; note?: string | undefined }>()
+        })
+        const audited = <Schemas extends RequestSchemas>(
+            schemas: Schemas,
+            func: (req: ValidatedRequest<Schemas>) => unknown
+        ) => apiHandler(schemas, func)
+        audited({ body }, (req) => {
+            expectTypeOf(req.body.price).toEqualTypeOf<number>()
         })
     })
 

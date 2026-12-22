@@ -17,7 +17,9 @@ const standardFields: ReadonlySet<string> = new Set<StandardField>([
 ])
 
 /** Extra top-level fields for `setAdditional`. The standard fields are rejected at compile time too. */
-export type AdditionalFields = { [key: string]: unknown } & { [K in StandardField]?: never }
+// `any`, because TypeScript doesn't accept a value typed as an interface for `unknown` here.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type AdditionalFields = { [key: string]: any } & { [K in StandardField]?: never }
 
 /**
  * The body of a success response (status below 400), plus any `setAdditional` fields. It never

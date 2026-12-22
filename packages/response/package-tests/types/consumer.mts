@@ -109,6 +109,12 @@ const built = ApiResponse.getInstance<number[]>()
 expectTypeOf(built).toEqualTypeOf<ApiResponse<number[]>>()
 // @ts-expect-error data must match the type parameter
 ApiResponse.getInstance<number[]>().setData('nope')
+interface Paging {
+  page: number
+  total: number
+}
+const paging: Paging = { page: 1, total: 2 }
+initializeApiResponse().setAdditional(paging)
 // @ts-expect-error standard fields can't be set as additional fields
 initializeApiResponse().setAdditional({ message: 'x' })
 expectTypeOf<{ page: number }>().toExtend<AdditionalFields>()

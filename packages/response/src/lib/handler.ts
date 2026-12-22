@@ -8,7 +8,7 @@ import type { RequestSchemas, ValidatedRequest } from './validation'
  * The function `apiHandler` runs for each request, usually async. What it returns is
  * the response: an `ApiResponse`, or any other value to send as `data`.
  */
-export type ExecuteFun<T> = (req: T, res: ExResponse, next: NextFunction) => unknown
+export type ExecuteFun<Req> = (req: Req, res: ExResponse, next: NextFunction) => unknown
 
 /** The Express handler `apiHandler` returns. */
 export type AsyncHandler = (req: ExRequest, res: ExResponse, next: NextFunction) => Promise<void>
@@ -17,8 +17,8 @@ export type AsyncHandler = (req: ExRequest, res: ExResponse, next: NextFunction)
  * The function a handler from `createHandler` runs for each request. Like `ExecuteFun`, with the
  * request's context as the second argument.
  */
-export type ContextExecuteFun<T, Context> = (
-    req: T,
+export type ContextExecuteFun<Req, Context> = (
+    req: Req,
     ctx: Context,
     res: ExResponse,
     next: NextFunction
@@ -26,10 +26,12 @@ export type ContextExecuteFun<T, Context> = (
 
 /** What `createHandler` returns. Call it like `apiHandler`, with or without schemas. */
 export interface ContextHandler<Context> {
-    <T extends ExRequest = ExRequest>(func: ContextExecuteFun<T, Context>): AsyncHandler
-    <S extends RequestSchemas, T extends ExRequest = ExRequest>(
-        schemas: S,
-        func: ContextExecuteFun<ValidatedRequest<S, T>, Context>
+    /** Runs `func(req, ctx, res, next)` for each request and sends what it returns. */
+    <Req extends ExRequest = ExRequest>(func: ContextExecuteFun<Req, Context>): AsyncHandler
+    /** Validates the request first, so `func` receives the parsed `body`, `query` and `params`. */
+    <Schemas extends RequestSchemas, Req extends ExRequest = ExRequest>(
+        schemas: Schemas,
+        func: ContextExecuteFun<ValidatedRequest<Schemas, Req>, Context>
     ): AsyncHandler
 }
 
@@ -59,7 +61,7 @@ export interface ContextHandler<Context> {
  *
  * @param func - The function to run for each request.
  */
-export function apiHandler<T extends ExRequest = ExRequest>(func: ExecuteFun<T>): AsyncHandler
+export function apiHandler<Req extends ExRequest = ExRequest>(func: ExecuteFun<Req>): AsyncHandler
 /**
  * Validates the request first, with a zod 4 (or any Standard Schema) schema for each of `body`,
  * `query` and `params`. Invalid requests get a 400 with every field error, and your function
@@ -74,9 +76,9 @@ export function apiHandler<T extends ExRequest = ExRequest>(func: ExecuteFun<T>)
  * @param schemas - The schemas for `body`, `query` and `params`. Each is optional.
  * @param func - The function to run with the validated request.
  */
-export function apiHandler<S extends RequestSchemas, T extends ExRequest = ExRequest>(
-    schemas: S,
-    func: ExecuteFun<ValidatedRequest<S, T>>
+export function apiHandler<Schemas extends RequestSchemas, Req extends ExRequest = ExRequest>(
+    schemas: Schemas,
+    func: ExecuteFun<ValidatedRequest<Schemas, Req>>
 ): AsyncHandler
 export function apiHandler(
     schemasOrFunc: RequestSchemas | ExecuteFun<ExRequest>,

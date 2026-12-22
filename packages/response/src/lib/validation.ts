@@ -27,12 +27,6 @@ interface StandardSchemaIssue {
     readonly path?: ReadonlyArray<PathSegment> | undefined
 }
 
-/** A schema's output type, or `unknown` for a schema that doesn't declare its types. */
-type InferOutput<Schema extends StandardSchemaV1> = Schema['~standard']['types'] extends
-    { readonly output: infer Output } | undefined
-    ? Output
-    : unknown
-
 /** Schemas for the parts of a request that `apiHandler` validates before your function runs. */
 export interface RequestSchemas {
     body?: StandardSchemaV1
@@ -50,8 +44,11 @@ export type ValidatedRequest<
     Schemas extends RequestSchemas,
     Req extends ExRequest = ExRequest
 > = Omit<Req, keyof Schemas & RequestPart> & {
-    [Part in keyof Schemas & RequestPart]: Schemas[Part] extends StandardSchemaV1
-        ? InferOutput<Schemas[Part]>
+    [Part in keyof Schemas & RequestPart]: Schemas[Part] extends StandardSchemaV1<
+        unknown,
+        infer Output
+    >
+        ? Output
         : Req[Part]
 }
 

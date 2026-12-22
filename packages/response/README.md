@@ -206,6 +206,24 @@ An invalid request gets a 400 with the errors of every field:
 - An error about a whole part, such as a body that is a list instead of an object, has the key `body`, `query` or `params`.
 - A ZodError you didn't catch, for example from `schema.parse()`, is sent as the same 400. For data that isn't the client's input, use `safeParse`.
 
+### Types without a schema
+
+Without a `params` schema, Express 5 types `req.params.id` as `string | string[]`. If you don't want to validate it, annotate the request:
+
+```ts
+app.get('/teams/:slug', apiHandler(async (req: Request<{ slug: string }>) => {
+  return teams.findBySlug(req.params.slug)
+}))
+```
+
+A helper that takes Express's `Request` doesn't accept a request whose schema turns `params` or `query` into other types, such as a number. Ask only for what the helper uses:
+
+```ts
+const getTenant = (req: Pick<Request, 'headers'>) => req.headers['x-tenant']
+```
+
+`Request` here is imported from `express`.
+
 ### Rules a schema can't check
 
 Throw `InvalidValueError` for one field, or `ValidationError` for several. The response has the same format:
@@ -287,7 +305,7 @@ It runs after the response is sent and can be async. A logger that fails doesn't
 
 ### Convert errors from other libraries
 
-A database or upload error is a 500 by default. Turn the ones a client can fix into an `ApiError`, and return nothing for the rest:
+A database or upload error is a 500 by default. Turn the ones a client can fix into an `ApiError`, and return `undefined` for the rest:
 
 ```ts
 import { ConflictError } from '@qnx/errors'
@@ -299,6 +317,7 @@ setResponseOptions({
     if (error instanceof Error && 'code' in error && error.code === '23505') {
       return new ConflictError('This record already exists.', { cause: error })
     }
+    return undefined
   }
 })
 ```
@@ -379,7 +398,7 @@ declare global {
 }
 ```
 
-Or pass your own request type to one handler: `apiHandler<TenantRequest>(async (req) => ...)`.
+Or annotate the request of one handler without schemas: `apiHandler(async (req: TenantRequest) => ...)`.
 
 ## API reference
 
