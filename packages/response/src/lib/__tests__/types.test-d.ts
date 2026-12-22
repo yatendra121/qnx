@@ -1,4 +1,11 @@
-import type { ErrorRequestHandler, NextFunction, Request, RequestHandler, Response } from 'express'
+import type {
+    ErrorRequestHandler,
+    NextFunction,
+    Request,
+    RequestHandler,
+    Response,
+    Router
+} from 'express'
 import { describe, expectTypeOf, it } from 'vitest'
 import { ApiError, ConflictError } from '@qnx/errors'
 import { z } from 'zod'
@@ -23,6 +30,7 @@ import type {
     ContextExecuteFun,
     ContextHandler,
     ErrorMapper,
+    ExecuteFun,
     RequestSchemas,
     ResponseOptions,
     ServerErrorHandler,
@@ -87,7 +95,7 @@ describe('public types', () => {
         // Parts without a schema keep Express's types.
         apiHandler({ body }, async (req) => {
             expectTypeOf(req.query).toEqualTypeOf<Request['query']>()
-            expectTypeOf(req.params).toEqualTypeOf<Request['params']>()
+            expectTypeOf(req.params).toEqualTypeOf<Record<string, string>>()
         })
 
         // zod/mini schemas work too.
@@ -233,6 +241,142 @@ describe('public types', () => {
             expectTypeOf(body.data).toEqualTypeOf<{ id: number } | undefined>()
             expectTypeOf(body.error).toEqualTypeOf<undefined>()
         }
+        // The form that also narrows without strictNullChecks.
+        const other = {} as ApiResponseBody<{ id: number }>
+        if (!('errorCode' in other)) {
+            expectTypeOf(other).toEqualTypeOf<ApiSuccessBody<{ id: number }>>()
+        }
+    })
+})
+
+// What compiles as a plain Express handler must compile inside apiHandler too.
+describe('types from Express', () => {
+    interface UserParams {
+        id: string
+    }
+    interface ListQuery {
+        page: string
+    }
+    interface AuthLocals {
+        user: { id: string }
+    }
+    const body = z.object({ name: z.string() })
+    const handlerWithTenant = createHandler({
+        context: (req: Request<UserParams>) => ({ tenant: req.params.id })
+    })
+
+    it('accepts interfaces for params, query and body', () => {
+        apiHandler((req: Request<UserParams, unknown, { name: string }, ListQuery>, res) => {
+            expectTypeOf(req.params).toEqualTypeOf<UserParams>()
+            expectTypeOf(req.query).toEqualTypeOf<ListQuery>()
+            expectTypeOf(req.body).toEqualTypeOf<{ name: string }>()
+            expectTypeOf(res).toEqualTypeOf<Response>()
+        })
+        handlerWithTenant((req: Request<UserParams>, ctx) => {
+            expectTypeOf(req.params).toEqualTypeOf<UserParams>()
+            expectTypeOf(ctx).toEqualTypeOf<{ tenant: string }>()
+        })
+        const schemas = { body }
+        apiHandler(schemas, (req: ValidatedRequest<typeof schemas, Request<UserParams>>) => {
+            expectTypeOf(req.params).toEqualTypeOf<UserParams>()
+            expectTypeOf(req.body).toEqualTypeOf<{ name: string }>()
+        })
+    })
+
+    it('types params as strings, unless the request is annotated', () => {
+        const getIp = (req: Request) => req.ip
+        apiHandler((req) => {
+            expectTypeOf(req.params.id).toEqualTypeOf<string>()
+            expectTypeOf(req.query).toEqualTypeOf<Request['query']>()
+            getIp(req)
+        })
+        apiHandler({ body }, (req) => {
+            expectTypeOf(req.params.id).toEqualTypeOf<string>()
+            getIp(req)
+        })
+        handlerWithTenant((req) => {
+            expectTypeOf(req.params.id).toEqualTypeOf<string>()
+        })
+        createHandler({
+            context: (req) => {
+                expectTypeOf(req.params.id).toEqualTypeOf<string>()
+            }
+        })
+        // A wildcard in Express 5 is a list.
+        apiHandler((req: Request<{ path: string[] }>) => {
+            expectTypeOf(req.params.path).toEqualTypeOf<string[]>()
+        })
+        apiHandler((req: Request) => {
+            expectTypeOf(req.params).toEqualTypeOf<Request['params']>()
+        })
+    })
+
+    it('accepts a typed res.locals', () => {
+        apiHandler((req, res: Response<unknown, AuthLocals>) => {
+            expectTypeOf(req).toEqualTypeOf<Request<Record<string, string>>>()
+            expectTypeOf(res.locals.user).toEqualTypeOf<{ id: string }>()
+        })
+        handlerWithTenant({ body }, (req, ctx, res: Response<unknown, AuthLocals>) => {
+            expectTypeOf(req.body).toEqualTypeOf<{ name: string }>()
+            expectTypeOf(ctx).toEqualTypeOf<{ tenant: string }>()
+            expectTypeOf(res.locals.user).toEqualTypeOf<{ id: string }>()
+        })
+    })
+
+    it('accepts a handler already typed for Express', () => {
+        const show: RequestHandler<UserParams, unknown, unknown, ListQuery, AuthLocals> = (
+            req,
+            res
+        ) => res.json([req.params.id, req.query.page, res.locals.user.id])
+        apiHandler(show)
+        const list: ExecuteFun = (req, res) => {
+            expectTypeOf(req).toEqualTypeOf<Request<Record<string, string>>>()
+            expectTypeOf(res).toEqualTypeOf<Response>()
+        }
+        apiHandler(list)
+    })
+
+    it("works after middleware that types the request, and keeps the route's other types", () => {
+        const router = {} as Router
+        const loadUser = {} as RequestHandler<UserParams, unknown, unknown, ListQuery>
+        const addRoutes = () => {
+            router.get(
+                '/users/:id',
+                loadUser,
+                apiHandler(() => 1)
+            )
+            router.get(
+                '/users/:id',
+                loadUser,
+                handlerWithTenant({ body }, () => 1)
+            )
+            router.get(
+                '/users/:id',
+                apiHandler((_req, _res, next) => next()),
+                (req) => {
+                    // Not string | string[], and not any.
+                    expectTypeOf(req.params.id).toEqualTypeOf<string>()
+                }
+            )
+        }
+        expectTypeOf(addRoutes).toBeFunction()
+    })
+
+    it('keeps AsyncHandler assignable from and to a handler typed with Request', () => {
+        const custom: AsyncHandler = async (_req: Request, _res: Response, next: NextFunction) =>
+            next()
+        expectTypeOf(custom).toExtend<RequestHandler>()
+        expectTypeOf(custom).toExtend<RequestHandler<UserParams>>()
+        expectTypeOf(custom).toBeCallableWith({} as Request, {} as Response, () => undefined)
+    })
+
+    it('rejects what is not a request or response', () => {
+        // @ts-expect-error not a request
+        apiHandler((req: string) => req)
+        // @ts-expect-error not a response
+        apiHandler((_req: Request, res: string) => res)
+        // @ts-expect-error not a request
+        createHandler({ context: (req: { nope: true }) => req })
     })
 })
 
@@ -284,7 +428,7 @@ describe('createHandler types', () => {
     it("gives context Express's request, or the type it declares", () => {
         createHandler({
             context: (req) => {
-                expectTypeOf(req).toEqualTypeOf<Request>()
+                expectTypeOf(req).toEqualTypeOf<Request<Record<string, string>>>()
             }
         })
         type AuthRequest = Request & { auth: Auth }
@@ -302,7 +446,7 @@ describe('createHandler types', () => {
         const handlerWithAuth = createHandler({ context: getAuth })
 
         const plain = handlerWithAuth((req, ctx, res, next) => {
-            expectTypeOf(req).toEqualTypeOf<Request>()
+            expectTypeOf(req).toEqualTypeOf<Request<Record<string, string>>>()
             expectTypeOf(ctx).toEqualTypeOf<Auth>()
             expectTypeOf(res).toEqualTypeOf<Response>()
             expectTypeOf(next).toEqualTypeOf<NextFunction>()

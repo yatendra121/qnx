@@ -3,9 +3,9 @@ import type { ApiResponseErrors, FieldErrors } from './types'
 /** Options shared by every error class. `ApiError` also needs a `status`. */
 export interface ApiErrorOptions {
     /** Field errors, sent as `errors`: `{ email: 'Email is required.' }`, or a list per field. */
-    errors?: FieldErrors
+    errors?: FieldErrors | undefined
     /** A machine-readable code for clients, sent as `errorCode`, e.g. `'rate_limited'`. */
-    code?: string
+    code?: string | undefined
     /** The error that caused this one, such as a database error. Kept for logs, never sent. */
     cause?: unknown
 }

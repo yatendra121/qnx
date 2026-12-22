@@ -125,6 +125,8 @@ async function loadUser(id: number) {
 }
 ```
 
+Without TypeScript's `strict` option, write `'errorCode' in body` instead: `undefined` checks don't narrow a type there.
+
 In a frontend, [`@qnx/client`](https://github.com/yatendra121/qnx/tree/main/packages/client) reads these bodies with typed getters.
 
 ## Handlers
@@ -215,13 +217,17 @@ An invalid request gets a 400 with the errors of every field:
 
 ### Types without a schema
 
-Without a `params` schema, Express 5 types `req.params.id` as `string | string[]`. If you don't want to validate it, annotate the request:
+Without a `params` schema, every param is a `string`. To have TypeScript check the names too, annotate the request:
 
 ```ts
 app.get('/teams/:slug', apiHandler(async (req: Request<{ slug: string }>) => {
   return teams.findBySlug(req.params.slug)
 }))
 ```
+
+A wildcard in Express 5, such as `/files/*path`, is a list. TypeScript can't see that from the route, so annotate it: `Request<{ path: string[] }>`.
+
+Any type Express's `Request` and `Response` take works, such as an interface for the query, or `res: Response<unknown, AuthLocals>` for a typed `res.locals`. Nothing checks these types when a request comes in; only a schema does.
 
 A helper that takes Express's `Request` doesn't accept a request whose schema turns `params` or `query` into other types, such as a number. Ask only for what the helper uses:
 
@@ -416,7 +422,7 @@ declare global {
 }
 ```
 
-Or annotate the request of one handler without schemas: `apiHandler(async (req: TenantRequest) => ...)`.
+Or annotate the request of one handler: `apiHandler(async (req: TenantRequest) => ...)`. With schemas, use `ValidatedRequest<typeof schemas, TenantRequest>`.
 
 ## API reference
 
@@ -458,10 +464,10 @@ TypeScript infers these, so you rarely need to import one.
 | `ApiResponseBody<T>`, `ApiSuccessBody<T>`, `ApiErrorBody` | Response bodies: either one, a success, an error |
 | `AdditionalFields` | What `setAdditional` accepts |
 | `ResponseOptions`, `ServerErrorHandler`, `ErrorMapper` | The options, `onServerError` and `mapError` |
-| `RequestSchemas`, `ValidatedRequest<Schemas>` | The schemas argument, and the request a function receives with those schemas |
+| `RequestSchemas`, `ValidatedRequest<Schemas, Req>` | The schemas argument, and the request a function receives with those schemas |
 | `StandardSchemaV1` | Any Standard Schema |
-| `ExecuteFun<Req>`, `AsyncHandler` | The function you pass to `apiHandler`, and the Express handler it returns |
-| `ContextExecuteFun<Req, Context>`, `ContextHandler<Context>` | The function you pass to a handler from `createHandler`, and that handler itself |
+| `ExecuteFun<Req, Res>`, `AsyncHandler` | The function you pass to `apiHandler`, and the Express handler it returns |
+| `ContextExecuteFun<Req, Context, Res>`, `ContextHandler<Context>` | The function you pass to a handler from `createHandler`, and that handler itself |
 
 ## Upgrading from 0.x
 

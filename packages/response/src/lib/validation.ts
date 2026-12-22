@@ -37,12 +37,26 @@ export interface RequestSchemas {
 type RequestPart = keyof RequestSchemas
 
 /**
+ * An Express request with params, a body and a query of any type. `ExRequest` alone accepts only
+ * types with an index signature, which an interface such as `{ id: string }` doesn't have.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type AnyRequest = ExRequest<any, any, any, any>
+
+/**
+ * The request of a function that doesn't declare its type: Express's, with each param a `string`,
+ * which every named param is. Express 5's own type is `string | string[]`, since a wildcard such as
+ * `/files/*path` gives a list. The route's path, which tells them apart, isn't known here.
+ */
+export type DefaultRequest = ExRequest<Record<string, string>>
+
+/**
  * The request your function receives: `body`, `query` and `params` have the types of their
  * schemas' output, and the rest is unchanged.
  */
 export type ValidatedRequest<
     Schemas extends RequestSchemas,
-    Req extends ExRequest = ExRequest
+    Req extends AnyRequest = DefaultRequest
 > = Omit<Req, keyof Schemas & RequestPart> & {
     [Part in keyof Schemas & RequestPart]: Schemas[Part] extends StandardSchemaV1<
         unknown,
@@ -61,6 +75,7 @@ const requestParts: readonly RequestPart[] = ['params', 'query', 'body']
  * Schema, such as a zod version before 3.24.
  *
  * @param caller - Who received the schemas, for the error message.
+ * @internal
  */
 export function assertRequestSchemas(caller: string, schemas: RequestSchemas) {
     for (const [part, schema] of Object.entries(schemas)) {
@@ -86,6 +101,7 @@ export function assertRequestSchemas(caller: string, schemas: RequestSchemas) {
  * errors at once.
  *
  * @throws ValidationError with the field errors of every part that failed.
+ * @internal
  */
 export async function validateRequest(req: ExRequest, schemas: RequestSchemas): Promise<void> {
     const failures: Array<[field: string, message: string]> = []

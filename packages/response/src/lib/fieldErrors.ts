@@ -6,6 +6,8 @@ export type PathSegment = PropertyKey | { readonly key: PropertyKey }
 /**
  * The field an issue is about: its path joined with dots (`address.city`, `tags.0`), or
  * `rootKey` for an issue about the whole value.
+ *
+ * @internal
  */
 export function fieldKey(path: ReadonlyArray<PathSegment> | undefined, rootKey = ''): string {
     if (!path?.length) return rootKey
@@ -15,7 +17,11 @@ export function fieldKey(path: ReadonlyArray<PathSegment> | undefined, rootKey =
         .join('.')
 }
 
-/** Groups `[field, message]` pairs into field errors, keeping their order. */
+/**
+ * Groups `[field, message]` pairs into field errors, keeping their order.
+ *
+ * @internal
+ */
 export function groupFieldErrors(entries: Iterable<readonly [string, string]>): ApiResponseErrors {
     // Keys can come from request data, so a key such as "constructor" or "__proto__" must not
     // resolve to something inherited from Object.prototype: collect into a Map first.
@@ -31,6 +37,8 @@ export function groupFieldErrors(entries: Iterable<readonly [string, string]>): 
 /**
  * The first field error, which an error response sends as `message`. A field can have an empty
  * list, as in `{ email: emailErrors, name: nameErrors }` when only the name is invalid.
+ *
+ * @internal
  */
 export function firstError(errors: ApiResponseErrors): string | undefined {
     return Object.values(errors).find((messages) => messages?.length > 0)?.[0]

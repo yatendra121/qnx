@@ -7,6 +7,8 @@
     "moduleResolution": "nodenext",
     "target": "es2022",
     "strict": true,
+    // Stricter than "strict": an optional property accepts undefined only if its type says so.
+    "exactOptionalPropertyTypes": true,
     "noEmit": true,
     // As in a project that publishes or references types: every exported type must have a name.
     "declaration": true,

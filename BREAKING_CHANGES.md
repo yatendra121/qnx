@@ -105,6 +105,7 @@ TypeScript reports each of these. In JavaScript, a removed function is `undefine
 | `resourceRoute(router, controller)` | Register each route with `router.get(...)` and `apiHandler` |
 | `.setError(message)` | `.setMessage(message)`. On an error response, `error` is always the same as `message` |
 | `.setServerError(error)` | `errorApiResponse(res, error)`, or throw it |
+| `req.params.path as string[]`, for an Express 5 wildcard such as `/files/*path` | `(req: Request<{ path: string[] }>) => ...`. Without an annotation or a schema, TypeScript sees every param as a `string` |
 
 ### Behaviour that changed without an error
 
@@ -253,6 +254,7 @@ setResponseOptions({
 | --- | --- |
 | A wrapper around `asyncValidatorHandler` that hides unexpected errors or maps database errors | `setResponseOptions({ mapError, onServerError })`. Unexpected errors are hidden by default |
 | Your own `NotFoundError`, `ForbiddenError`, `ConflictError`, `TooManyRequestsError` | Import them from `@qnx/errors` |
+| `req.params.id as string`, for a named param with Express 5's types | `req.params.id` |
 | `schema.parse(req.body)` inside the handler | `apiHandler({ body: schema }, async (req) => ...)`, which validates `body`, `query` and `params` and types `req` |
 | A route-not-found middleware | `app.use(notFoundHandler)` |
 | Your own error middleware for body-parser errors and `next(error)` | `app.use(apiErrorHandler)` |

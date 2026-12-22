@@ -40,7 +40,7 @@ export const packages: PackageInfo[] = [
         docsTool: 'get-response-docs { "pattern": "all" }',
         exports: [
             fn('apiHandler',
-                "apiHandler(func: ExecuteFun<T>): AsyncHandler, or apiHandler({ body?, query?, params? }, func: ExecuteFun<ValidatedRequest<S, T>>): AsyncHandler. With schemas, the request is validated first (400 with every field error) and req.body, req.query and req.params have the schemas' output types"
+                "apiHandler(func: ExecuteFun<Req, Res>): AsyncHandler, or apiHandler({ body?, query?, params? }, func: ExecuteFun<ValidatedRequest<Schemas, Req>, Res>): AsyncHandler. TypeScript infers every type argument. With schemas, the request is validated first (400 with every field error) and req.body, req.query and req.params have the schemas' output types"
             ),
             fn('asyncValidatorHandler', 'asyncValidatorHandler: the old name of apiHandler, deprecated. The same function. Versions before 1.0.0-beta.4 have only this name'),
             fn('createHandler',
@@ -54,19 +54,19 @@ export const packages: PackageInfo[] = [
             constant('apiErrorHandler', 'apiErrorHandler: ErrorRequestHandler. Express error middleware that sends errors the way apiHandler does: app.use(apiErrorHandler) after the routes'),
             constant('notFoundHandler', 'notFoundHandler: RequestHandler. Sends 404 { message: "Route not found.", error, errorCode: "not_found" }: app.use(notFoundHandler) after the routes, before apiErrorHandler'),
             fn('errorApiResponse', 'errorApiResponse(response: Response, error: unknown): Response. Sends any thrown value the way apiHandler does, for plain Express middleware'),
-            type('AsyncHandler', 'AsyncHandler = (req: Request, res: Response, next: NextFunction) => Promise<void>. What apiHandler returns'),
+            type('AsyncHandler', 'AsyncHandler = (req, res: Response, next: NextFunction) => Promise<void>, for any Express request. What apiHandler returns'),
             type('RequestSchemas', 'RequestSchemas = { body?: StandardSchemaV1; query?: StandardSchemaV1; params?: StandardSchemaV1 }'),
             type('ValidatedRequest', 'ValidatedRequest<Schemas, Req = Request>: Req with body, query and params replaced by the output types of their schemas'),
             type('StandardSchemaV1', 'StandardSchemaV1: the Standard Schema interface (standardschema.dev), implemented by zod 4, zod/mini, valibot and ArkType'),
-            type('ExecuteFun', 'ExecuteFun<T> = (req: T, res: Response, next: NextFunction) => unknown'),
+            type('ExecuteFun', 'ExecuteFun<Req = Request, Res = Response> = (req: Req, res: Res, next: NextFunction) => unknown. Without a schema or an annotation, each of req.params is a string; annotate an Express 5 wildcard, a list, as Request<{ path: string[] }>'),
             type('ContextHandler', 'ContextHandler<Context>: what createHandler returns. Called as handler(func) or handler({ body?, query?, params? }, func)'),
-            type('ContextExecuteFun', 'ContextExecuteFun<T, Context> = (req: T, ctx: Context, res: Response, next: NextFunction) => unknown'),
+            type('ContextExecuteFun', 'ContextExecuteFun<Req, Context, Res = Response> = (req: Req, ctx: Context, res: Res, next: NextFunction) => unknown'),
             type('ApiSuccessBody', 'ApiSuccessBody<T> = { data?: T; message?: string; [key: string]: unknown }. The body below status 400; it never has errorCode'
             ),
             type(
                 'ApiErrorBody',
                 'ApiErrorBody = { message?: string; error?: string; errorCode: string; errors?: ApiResponseErrors; [key: string]: unknown }'),
-            type('ApiResponseBody', 'ApiResponseBody<T> = ApiSuccessBody<T> | ApiErrorBody. body.errorCode !== undefined narrows it to ApiErrorBody'),
+            type('ApiResponseBody', 'ApiResponseBody<T> = ApiSuccessBody<T> | ApiErrorBody. body.errorCode !== undefined narrows it to ApiErrorBody. Without strict, use "errorCode" in body'),
             type('AdditionalFields', 'AdditionalFields: what setAdditional takes. Any field except data, message, error, errors and errorCode'),
             type('ResponseOptions', 'ResponseOptions = { onServerError?: ServerErrorHandler | null; mapError?: ErrorMapper | null; serverErrorMessage?: string }'),
             type('ServerErrorHandler', 'ServerErrorHandler = (error: Error, req: Request | undefined) => unknown'),

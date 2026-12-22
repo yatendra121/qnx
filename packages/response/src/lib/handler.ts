@@ -2,36 +2,57 @@ import type { NextFunction, Request as ExRequest, Response as ExResponse } from 
 import { ApiResponse } from './apiResponse'
 import { errorApiResponse, reportServerError } from './errorResponse'
 import { assertRequestSchemas, validateRequest } from './validation'
-import type { RequestSchemas, ValidatedRequest } from './validation'
+import type { AnyRequest, DefaultRequest, RequestSchemas, ValidatedRequest } from './validation'
+
+/** An Express response with `res.locals` of any type, for the same reason as `AnyRequest`. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type AnyResponse = ExResponse<any, any>
 
 /**
  * The function `apiHandler` runs for each request, usually async. What it returns is
  * the response: an `ApiResponse`, or any other value to send as `data`.
  */
-export type ExecuteFun<Req> = (req: Req, res: ExResponse, next: NextFunction) => unknown
+export type ExecuteFun<Req = DefaultRequest, Res = ExResponse> = (
+    req: Req,
+    res: Res,
+    next: NextFunction
+) => unknown
 
-/** The Express handler `apiHandler` returns. */
-export type AsyncHandler = (req: ExRequest, res: ExResponse, next: NextFunction) => Promise<void>
+/**
+ * The Express handler `apiHandler` returns. It takes any request, so it fits after middleware that
+ * types the request, and Express still infers `req.params` for the route's other handlers.
+ */
+export type AsyncHandler = <Req extends AnyRequest>(
+    req: Req,
+    res: ExResponse,
+    next: NextFunction
+) => Promise<void>
 
 /**
  * The function a handler from `createHandler` runs for each request. Like `ExecuteFun`, with the
  * request's context as the second argument.
  */
-export type ContextExecuteFun<Req, Context> = (
+export type ContextExecuteFun<Req, Context, Res = ExResponse> = (
     req: Req,
     ctx: Context,
-    res: ExResponse,
+    res: Res,
     next: NextFunction
 ) => unknown
 
 /** What `createHandler` returns. Call it like `apiHandler`, with or without schemas. */
 export interface ContextHandler<Context> {
     /** Runs `func(req, ctx, res, next)` for each request and sends what it returns. */
-    <Req extends ExRequest = ExRequest>(func: ContextExecuteFun<Req, Context>): AsyncHandler
+    <Req extends AnyRequest = DefaultRequest, Res extends AnyResponse = ExResponse>(
+        func: ContextExecuteFun<Req, Context, Res>
+    ): AsyncHandler
     /** Validates the request first, so `func` receives the parsed `body`, `query` and `params`. */
-    <Schemas extends RequestSchemas, Req extends ExRequest = ExRequest>(
+    <
+        Schemas extends RequestSchemas,
+        Req extends AnyRequest = DefaultRequest,
+        Res extends AnyResponse = ExResponse
+    >(
         schemas: Schemas,
-        func: ContextExecuteFun<ValidatedRequest<Schemas, Req>, Context>
+        func: ContextExecuteFun<ValidatedRequest<Schemas, Req>, Context, Res>
     ): AsyncHandler
 }
 
@@ -64,7 +85,10 @@ export interface ContextHandler<Context> {
  *
  * @param func - The function to run for each request.
  */
-export function apiHandler<Req extends ExRequest = ExRequest>(func: ExecuteFun<Req>): AsyncHandler
+export function apiHandler<
+    Req extends AnyRequest = DefaultRequest,
+    Res extends AnyResponse = ExResponse
+>(func: ExecuteFun<Req, Res>): AsyncHandler
 /**
  * Validates the request first, with a zod 4 (or any Standard Schema) schema for each of `body`,
  * `query` and `params`. Invalid requests get a 400 with every field error, and your function
@@ -79,10 +103,11 @@ export function apiHandler<Req extends ExRequest = ExRequest>(func: ExecuteFun<R
  * @param schemas - The schemas for `body`, `query` and `params`. Each is optional.
  * @param func - The function to run with the validated request.
  */
-export function apiHandler<Schemas extends RequestSchemas, Req extends ExRequest = ExRequest>(
-    schemas: Schemas,
-    func: ExecuteFun<ValidatedRequest<Schemas, Req>>
-): AsyncHandler
+export function apiHandler<
+    Schemas extends RequestSchemas,
+    Req extends AnyRequest = DefaultRequest,
+    Res extends AnyResponse = ExResponse
+>(schemas: Schemas, func: ExecuteFun<ValidatedRequest<Schemas, Req>, Res>): AsyncHandler
 export function apiHandler(
     schemasOrFunc: RequestSchemas | ExecuteFun<ExRequest>,
     maybeFunc?: ExecuteFun<ExRequest>
@@ -122,7 +147,7 @@ export const asyncValidatorHandler = apiHandler
  *
  * @param options - `context` creates the context from the request.
  */
-export function createHandler<R, Req extends ExRequest = ExRequest>(options: {
+export function createHandler<R, Req extends AnyRequest = DefaultRequest>(options: {
     context: (req: Req) => R
 }): ContextHandler<Awaited<R>>
 export function createHandler<R>(options: {

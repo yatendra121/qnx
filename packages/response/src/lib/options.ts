@@ -24,18 +24,18 @@ export interface ResponseOptions {
      * Called for errors that end as a 5xx, for example to log them. Pass `null` to remove it.
      * Without it, the error is logged with `console.error`.
      */
-    onServerError?: ServerErrorHandler | null
+    onServerError?: ServerErrorHandler | null | undefined
     /**
      * Converts errors that aren't an `ApiError`, so handlers don't need try/catch for them. It
      * comes before the rules for ZodErrors and Express's 4xx errors, so it can change those too.
      * Pass `null` to remove it. If it throws, the original error is handled as without it.
      */
-    mapError?: ErrorMapper | null
+    mapError?: ErrorMapper | null | undefined
     /**
      * The `message` of a 500 response for an unexpected error. Defaults to `ServerError`'s
      * message, "Something went wrong. Please try again."
      */
-    serverErrorMessage?: string
+    serverErrorMessage?: string | undefined
 }
 
 const defaults: Required<ResponseOptions> = {
@@ -45,7 +45,7 @@ const defaults: Required<ResponseOptions> = {
 }
 
 /**
- * The current options. Internal: index.ts doesn't export it.
+ * The current options.
  *
  * They're kept on a global, so an app that loads both the ESM and the CommonJS build (an ESM app
  * with a CommonJS helper or dependency) has one set. Otherwise errors from handlers of the other
@@ -54,6 +54,7 @@ const defaults: Required<ResponseOptions> = {
  */
 const shared = globalThis as { [key: symbol]: ResponseOptions | undefined }
 const key = Symbol.for('@qnx/response.options')
+/** @internal */
 export const responseOptions: Required<ResponseOptions> = Object.assign((shared[key] ??= {}), {
     ...defaults,
     ...shared[key]

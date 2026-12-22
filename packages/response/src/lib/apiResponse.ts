@@ -45,7 +45,8 @@ export interface ApiErrorBody {
 
 /**
  * Any body this package sends, for typing a client or a test. `body.errorCode !== undefined`
- * narrows it to an `ApiErrorBody`; otherwise it is an `ApiSuccessBody<T>`.
+ * narrows it to an `ApiErrorBody`; otherwise it is an `ApiSuccessBody<T>`. TypeScript can't narrow
+ * by `undefined` without `strictNullChecks`: use `'errorCode' in body` there.
  */
 export type ApiResponseBody<T = unknown> = ApiSuccessBody<T> | ApiErrorBody
 

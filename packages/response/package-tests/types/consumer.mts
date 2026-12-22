@@ -1,6 +1,6 @@
 // An ESM consumer. Every line must compile against the published declarations.
 import express from 'express'
-import type { Request, Response } from 'express'
+import type { Request, RequestHandler, Response } from 'express'
 import { expectTypeOf } from 'vitest'
 import { z } from 'zod'
 import { ApiError, ConflictError, NotFoundError } from '@qnx/errors'
@@ -67,8 +67,22 @@ asyncValidatorHandler({ params: z.object({ id: z.coerce.number() }) }, async (re
 app.get(
   '/',
   apiHandler(async (req) => {
-    expectTypeOf(req).toEqualTypeOf<Request>()
+    expectTypeOf(req).toEqualTypeOf<Request<Record<string, string>>>()
     throw new NotFoundError()
+  })
+)
+
+// Types a plain Express handler can use, such as interfaces, also after middleware that has them.
+interface TeamParams {
+  slug: string
+}
+declare const loadTeam: RequestHandler<TeamParams>
+app.get(
+  '/teams/:slug',
+  loadTeam,
+  apiHandler((req: Request<TeamParams>, res: Response<unknown, { team: string }>) => {
+    expectTypeOf(req.params).toEqualTypeOf<TeamParams>()
+    expectTypeOf(res.locals.team).toEqualTypeOf<string>()
   })
 )
 
@@ -83,7 +97,7 @@ expectTypeOf(handlerWithAuth).toEqualTypeOf<ContextHandler<Auth>>()
 app.get(
   '/me',
   handlerWithAuth((req, ctx, res) => {
-    expectTypeOf(req).toEqualTypeOf<Request>()
+    expectTypeOf(req).toEqualTypeOf<Request<Record<string, string>>>()
     expectTypeOf(ctx).toEqualTypeOf<Auth>()
     expectTypeOf(res).toEqualTypeOf<Response>()
   })
@@ -124,6 +138,8 @@ const conflict = new ConflictError('Taken.', { errors: { email: 'Taken.' }, caus
 expectTypeOf(conflict.status).toEqualTypeOf<409>()
 expectTypeOf(conflict.toJSON()).toEqualTypeOf<ApiErrorJSON>()
 expectTypeOf<{ email: string }>().toExtend<FieldErrors>()
+// Undefined means not given, also with exactOptionalPropertyTypes.
+new ConflictError(undefined, { code: process.env.CODE, errors: undefined, cause: undefined })
 // @ts-expect-error ApiError needs a status
 new ApiError('x', {})
 
@@ -136,6 +152,12 @@ const onServerError: ServerErrorHandler = (error, req) => {
 }
 const options: ResponseOptions = { mapError, onServerError }
 setResponseOptions(options)
+// Undefined means unchanged, also with exactOptionalPropertyTypes.
+setResponseOptions({
+  onServerError: process.env.LOG ? onServerError : undefined,
+  mapError: undefined,
+  serverErrorMessage: process.env.MESSAGE
+})
 // @ts-expect-error serverErrorMessage is a string
 setResponseOptions({ serverErrorMessage: 1 })
 

@@ -187,8 +187,9 @@ function describeApiError(error: ApiError): ErrorReply {
 
 /**
  * Passes an error to `onServerError`, or `console.error` without it, after the response has been
- * sent: every 5xx, and any error that came too late to be sent. Internal: index.ts doesn't
- * export it.
+ * sent: every 5xx, and any error that came too late to be sent.
+ *
+ * @internal
  */
 export function reportServerError(error: unknown, req: ExRequest | undefined) {
     // Loggers are typed to receive an Error and run outside this try/catch, so a thrown
