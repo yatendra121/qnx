@@ -43,8 +43,8 @@ export interface ContextHandler<Context> {
  *
  * Middleware calls `next()` to continue, as in plain Express; after it, nothing is sent, and an
  * error thrown is passed to `onServerError`. In middleware mounted with `app.use` or `router.use`,
- * returning nothing continues too, as in 0.x, so a check that ends in a callback needs a promise
- * that waits for it.
+ * returning nothing continues too, as in 0.x, unless the function has a `next` parameter: then the
+ * request waits until it calls `next()` or responds, which it can do in a callback.
  *
  * `res.sendFile`, `res.download` and `res.render` work as in plain Express. To send a stream, use
  * `await pipeline(stream, res)` from `node:stream/promises`: with `stream.pipe(res)`, an error in
@@ -91,7 +91,7 @@ export function apiHandler(
     return toAsyncHandler(async (req, res, next) => {
         if (schemas) await validateRequest(req, schemas)
         return func(req, res, next)
-    })
+    }, func.length >= 3)
 }
 
 /**
@@ -149,7 +149,7 @@ export function createHandler<R>(options: {
             const ctx = await context(req)
             if (schemas) await validateRequest(req, schemas)
             return func(req, ctx, res, next)
-        })
+        }, func.length >= 4)
     }
     return contextHandler as ContextHandler<Awaited<R>>
 }
@@ -186,8 +186,10 @@ function readArguments<Func extends (...args: never[]) => unknown>(
 /**
  * The Express handler that sends what `run` returns, or an error response for what it throws.
  * `apiHandler` and `createHandler` differ only in what they run.
+ *
+ * @param takesNext - Whether the function declares a `next` parameter.
  */
-function toAsyncHandler(run: ExecuteFun<ExRequest>): AsyncHandler {
+function toAsyncHandler(run: ExecuteFun<ExRequest>, takesNext: boolean): AsyncHandler {
     return async (req, res, next) => {
         // The function may call next() itself, e.g. as middleware. Calling it again would run
         // later handlers twice, and a 204 would answer a request that another handler continues.
@@ -219,7 +221,9 @@ function toAsyncHandler(run: ExecuteFun<ExRequest>): AsyncHandler {
             // middleware after a route that called next(), such as `app.all('*', auth)`. Those get
             // the router's own next(), which is also req.next; route handlers get the route's.
             if (result === undefined && (req.route === undefined || next === req.next)) {
-                if (!res.headersSent) onceNext()
+                // A function that takes next() decides when to continue, perhaps in a callback that
+                // hasn't run yet. Continuing for it would let a request past an authentication check.
+                if (!takesNext && !res.headersSent) onceNext()
                 return
             }
             sendResult(res, result, nextCalled)

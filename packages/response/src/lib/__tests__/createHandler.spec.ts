@@ -613,13 +613,20 @@ describe('everything else is the same as apiHandler', () => {
     type Func = (req: Request, res: Response, next: NextFunction) => unknown
     const withContext = createHandler({ context: async () => ({ userId: 'ada' }) })
     /** The same function and schemas, through each API. */
+    const unusedNext = () => expect.unreachable('func does not take next')
     const both = (func: Func, schemas?: RequestSchemas) =>
         schemas
             ? [
                   apiHandler(schemas, func as never),
                   withContext(schemas, (req, _ctx, res, next) => func(req as never, res, next))
               ]
-            : [apiHandler(func), withContext((req, _ctx, res, next) => func(req, res, next))]
+            : [
+                  apiHandler(func),
+                  // Middleware that takes next() has to call it, so take it only when func does.
+                  func.length < 3
+                      ? withContext((req, _ctx, res) => func(req, res, unusedNext))
+                      : withContext((req, _ctx, res, next) => func(req, res, next))
+              ]
 
     const call = async (register: (app: express.Express) => void, send: object = {}) => {
         const app = jsonApp()
@@ -686,6 +693,7 @@ describe('everything else is the same as apiHandler', () => {
         ['returns nothing', 404, () => undefined],
         ['returns a value', 200, () => ({ down: true })],
         ['responds without a return', 200, (_req, res) => void res.json({ early: true })],
+        ['calls next() in a callback', 404, (_req, _res, next) => void setTimeout(next, 5)],
         ['throws', 403, () => Promise.reject(new ForbiddenError())]
     ])('as middleware mounted with use(), when it %s: %i', async (_label, status, func) => {
         const [plain, contextual] = await Promise.all(

@@ -88,7 +88,7 @@ export const reviewRules: Rule[] = [
                         rule: 'handler-returns-nothing',
                         package: RESPONSE,
                         severity: 'info',
-                        problem: 'This handler never returns or responds. With @qnx/response 1.0, a route answers 204 No Content with no body, and app.use()/router.use() middleware continues to the next handler. Before 1.0 it called next(), and the client usually got an HTML 404 even though the work was done.',
+                        problem: 'This handler never returns or responds. With @qnx/response 1.0, a route answers 204 No Content with no body, and app.use()/router.use() middleware continues to the next handler, unless it has a next parameter: then the request waits until it calls next(). Before 1.0 it called next(), and the client usually got an HTML 404 even though the work was done.',
                         fix: "Fine for a DELETE or middleware. If the client expects a body, return a value, such as initializeApiResponse().setMessage('Done.').",
                         docs: 'get-response-docs { "pattern": "handler-return-values" }'
                     })

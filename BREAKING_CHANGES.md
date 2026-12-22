@@ -111,7 +111,8 @@ These compile and run, but behave differently. Check each one.
 
 | 0.x | 1.0 | What to do |
 | --- | --- | --- |
-| A route handler that returned nothing continued to the next matching route, usually ending in a 404 | It sends `204 No Content` | Return the value to send. Middleware mounted with `app.use()` or `router.use()` still continues. Middleware placed in a route before its handler (`router.get('/me', authenticate, handler)`) must call `next()` |
+| A route handler that returned nothing continued to the next matching route, usually ending in a 404 | It sends `204 No Content` | Return the value to send. Middleware mounted with `app.use()` or `router.use()` still continues, unless it takes `next`: see the next row. Middleware placed in a route before its handler (`router.get('/me', authenticate, handler)`) must call `next()` |
+| Middleware mounted with `app.use()` or `router.use()` that has a `next` parameter continued when it returned without calling `next()`, even if a callback was still checking the request | It waits until the function calls `next()` or responds, as in plain Express | Call `next()`, or remove an unused `next` parameter |
 | Unexpected errors sent `serverError` with the stack | Only the `serverErrorMessage` is sent | Turn on `exposeServerError` while developing |
 | Errors could be sent with status 200 through `setErrorCodes` | Errors have their real status | Update clients that only read the body |
 | A thrown `ServerError` wasn't passed to the logger | Every 5xx goes to `onServerError` | Remove your own logging of `ServerError`s, or they're logged twice |
@@ -343,7 +344,7 @@ Install it with `npm install @qnx/pino pino`. See [its README](packages/pino/REA
 
 1. Install `@qnx/response` and `@qnx/errors` 1.0 together, on Node.js 18 or later.
 2. Fix what TypeScript reports, using the "Code that no longer works" tables.
-3. Find route handlers that return nothing, and middleware placed in a route before its handler, and check them against the 204 change.
+3. Find route handlers that return nothing, and middleware placed in a route before its handler, and check them against the 204 change. Check that middleware with a `next` parameter calls it.
 4. Replace `setCallback` with `setResponseOptions({ onServerError })`, or with `@qnx/pino`'s `logServerError`.
 5. Check clients that read `error`, `errorCode` or the status of error responses, and clients that relied on errors sent with status 200.
 6. Upgrade `@qnx/client` in the frontend, and handle `getErrors()` returning `{}` and the optional `getMessage()`.

@@ -1301,19 +1301,75 @@ describe.each([
         expect(logged()).toEqual(['session store is down'])
     })
 
-    it('reports an error that use() middleware passes to next() after returning', async () => {
-        const app = createExpress()
-        app.use(
-            apiHandler((_req, _res, next) => {
-                setTimeout(() => next(new UnauthenticatedUserError('Token expired.')), 5)
-            })
-        )
-        app.get('/', (_req, res) => void res.json('ok'))
+    describe('use() middleware that takes next() and decides in a callback', () => {
+        const verify = (token: unknown, callback: (error?: Error) => void) =>
+            setTimeout(() => callback(token === 'good' ? undefined : new Error('Bad token.')), 5)
+        const withContext = createHandler({ context: () => ({}) })
 
-        await request(app).get('/')
-        await sleep(20)
+        it.each([
+            [
+                'apiHandler, passing an error to next()',
+                apiHandler((req, _res, next) => {
+                    verify(req.query.token, (error) =>
+                        next(error && new UnauthenticatedUserError('Token expired.'))
+                    )
+                })
+            ],
+            [
+                'apiHandler, sending the response itself',
+                apiHandler((req, res, next) => {
+                    verify(req.query.token, (error) => {
+                        if (error) res.status(401).json({ message: 'Token expired.' })
+                        else next()
+                    })
+                })
+            ],
+            [
+                'createHandler',
+                withContext((req, _ctx, _res, next) => {
+                    verify(req.query.token, (error) =>
+                        next(error && new UnauthenticatedUserError('Token expired.'))
+                    )
+                })
+            ]
+        ])('waits for it: %s', async (_label, authenticate) => {
+            const secret = vi.fn((_req: Request, res: Response) => void res.json({ secret: true }))
+            const app = createExpress()
+            // Express leaves req.route set after this route.
+            app.all('/after-route', (_req, _res, next) => next())
+            app.use(authenticate)
+            app.get(['/', '/after-route'], secret)
+            app.use(apiErrorHandler)
 
-        expect(logged()).toEqual(['Token expired.'])
+            for (const path of ['/', '/after-route']) {
+                const denied = await request(app).get(`${path}?token=bad`)
+                expect([denied.status, denied.body.message]).toEqual([401, 'Token expired.'])
+                expect(secret).not.toHaveBeenCalled()
+
+                const allowed = await request(app).get(`${path}?token=good`)
+                expect(allowed.body).toEqual({ secret: true })
+                expect(secret).toHaveBeenCalledOnce()
+                secret.mockClear()
+            }
+            expect(logged()).toEqual([])
+        })
+
+        it('does not continue for it when it returns without calling next()', async () => {
+            const secret = vi.fn((_req: Request, res: Response) => void res.json({ secret: true }))
+            const app = createExpress()
+            app.use(
+                apiHandler(async (req, _res, next) => {
+                    if (!req.get('authorization')) return
+                    next()
+                })
+            )
+            app.get('/', secret)
+
+            await expect(request(app).get('/').timeout(50)).rejects.toThrow(/timeout/i)
+            expect(secret).not.toHaveBeenCalled()
+            const response = await request(app).get('/').set('authorization', 'Bearer x')
+            expect(response.body).toEqual({ secret: true })
+        })
     })
 
     it('handles an error once when the function passes it to next() and throws it', async () => {

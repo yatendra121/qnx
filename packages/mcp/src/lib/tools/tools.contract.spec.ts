@@ -861,6 +861,23 @@ describe('@qnx/response docs state real behaviour (B5, B8, B16)', () => {
         expect(text).toMatch(/app\.use\(\)/)
     })
 
+    it('explains that use() middleware with a next parameter must call it', async () => {
+        const server = await serve((app) => {
+            app.use(apiHandler((_req, res, next) => {
+                setTimeout(() => {
+                    res.locals.checked = true
+                    next()
+                }, 5)
+            }))
+            app.get('/x', apiHandler(async (_req, res) => ({ checked: res.locals.checked })))
+        })
+        const real = await server.request('GET', '/x')
+        await server.close()
+        expect(real.text).toBe('{"data":{"checked":true}}')
+        const text = (await callTool('get-response-docs', { pattern: 'handler-return-values' })).text
+        expect(text).toContain('has a `next` parameter, the request waits until it calls `next()` or responds')
+    })
+
     it('warns about the stack trace and explains the choices', async () => {
         const text = (await callTool('get-response-docs', { pattern: 'server-error' })).text
         for (const expected of ['setResponseOptions', 'exposeServerError', 'mapError', 'apiErrorHandler',

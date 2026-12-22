@@ -135,7 +135,7 @@ In a frontend, [`@qnx/client`](https://github.com/yatendra121/qnx/tree/main/pack
 | --- | --- |
 | Any value, including `null` | `200 { "data": value }`, or the status set with `res.status()` |
 | `initializeApiResponse()` | The status, message and fields you set on it |
-| Nothing | `204 No Content`, or the error status set with `res.status()`. In `app.use()` or `router.use()`, the next handler runs instead |
+| Nothing | `204 No Content`, or the error status set with `res.status()`. In `app.use()` or `router.use()`, the next handler runs instead, unless your function takes `next` |
 | `res`, such as `return res.redirect('/login')` | Nothing more is sent |
 
 For a status, a message or extra fields such as paging, return `initializeApiResponse()`:
@@ -382,7 +382,10 @@ app.delete('/users/:id', requireAdmin, apiHandler({ params: userParams }, async 
 }))
 ```
 
-Without `next()`, middleware in a route sends a 204. In `app.use()` and `router.use()` it continues anyway, as in 0.x. So middleware that decides in a callback must return a promise that waits for it. Otherwise an authentication check, for example, lets the request through before it has checked it.
+Without `next()`, middleware in a route sends a 204. In `app.use()` and `router.use()`:
+
+- A function with a `next` parameter must call it, or respond. Until then the request waits, so an authentication check can decide in a callback.
+- A function without one, such as `(req) => { req.startedAt = Date.now() }`, continues when it returns nothing.
 
 In middleware without `apiHandler`, send an error with `errorApiResponse`, or pass it to `next(error)`:
 

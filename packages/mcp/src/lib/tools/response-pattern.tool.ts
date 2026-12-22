@@ -73,7 +73,7 @@ router.post('/users', apiHandler(async (req) => {
 | Returns any other value, including \`null\`, \`0\` or \`''\` | 200 \`{ data: value }\` |
 | Returns \`res\` (\`return res.status(202).send(...)\`) | Already sent, nothing more happens |
 | Returns nothing, in a route (\`router.get\`, \`router.delete\`, ...) | **204 No Content** |
-| Returns nothing, in middleware mounted with \`app.use()\` or \`router.use()\` | The next handler runs, as if it called \`next()\` |
+| Returns nothing, in middleware mounted with \`app.use()\` or \`router.use()\` | The next handler runs, as if it called \`next()\`. If the function has a \`next\` parameter, the request waits until it calls \`next()\` or responds |
 | Calls \`next()\` | Nothing is sent: the next handler owns the response |
 
 Express sets \`req.route\` only while a route runs, which is how the two "returns nothing" rows are told apart. Middleware placed in a route before its handler (\`router.get('/x', auth, handler)\`) is part of the route, so it must call \`next()\`.`,
@@ -91,7 +91,7 @@ router.delete('/items/:id', apiHandler(async (req) => {
     return initializeApiResponse().setMessage('Deleted.')
 }))
 
-// Mounted with use(): returning nothing continues to the routes below
+// Mounted with use(), without a next parameter: returning nothing continues to the routes below
 router.use(apiHandler(async (req) => {
     const user = await loadUser(req)
     if (!user) throw new UnauthenticatedUserError()
