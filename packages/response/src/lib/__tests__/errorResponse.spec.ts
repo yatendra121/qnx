@@ -59,7 +59,6 @@ const get = async (error: () => unknown) => {
 
 afterEach(() => {
     setResponseOptions({
-        exposeServerError: false,
         onServerError: null,
         mapError: null,
         serverErrorMessage: 'Something went wrong. Please try again.'
@@ -231,7 +230,6 @@ describe('body-parser errors', () => {
             .send('{"a":')
         expect(response.status).toBe(400)
         expect(response.body.message).toBe(response.body.error)
-        expect(response.body.serverError).toBeUndefined()
     })
 
     it('sends 413 for a body over the limit', async () => {
@@ -505,10 +503,7 @@ describe('server errors', () => {
     })
 
     it('sends serverErrorMessage as the message', async () => {
-        setResponseOptions({
-            exposeServerError: false,
-            serverErrorMessage: 'Something went wrong. Please try again.'
-        })
+        setResponseOptions({ serverErrorMessage: 'Something went wrong. Please try again.' })
         expect(await get(() => new Error('connect ECONNREFUSED postgres://app:secret@db'))).toEqual(
             {
                 status: 500,
@@ -651,21 +646,17 @@ describe('setResponseOptions', () => {
             'The onServerError option must be a function or null, not string.'
         ],
         [{ mapError: {} }, 'The mapError option must be a function or null, not object.'],
-        [
-            { exposeServerError: 'true' },
-            'The exposeServerError option must be a boolean, not string.'
-        ],
         [{ serverErrorMessage: 42 }, 'The serverErrorMessage option must be a string, not number.']
     ])('rejects %o when it is set, changing nothing', (options, message) => {
-        expect(() => setResponseOptions({ exposeServerError: true, ...options } as never)).toThrow(
-            new TypeError(message)
-        )
-        expect(errorApiResponseBody(new Error('x')).serverError).toBeUndefined()
+        expect(() =>
+            setResponseOptions({ serverErrorMessage: 'New', ...options } as never)
+        ).toThrow(new TypeError(message))
+        expect(errorApiResponseBody(new Error('x')).message).not.toBe('New')
     })
 
-    afterEach(() => setResponseOptions({ exposeServerError: false }))
-
-    it('leaves the server error out by default', () => {
+    // 0.8.18 to 1.0.0-beta.6 had an option to send an unexpected error's name, message and stack.
+    it.each([true, false])('sends no error details, even with exposeServerError: %s', (value) => {
+        setResponseOptions({ exposeServerError: value } as never)
         const { res, sent } = fakeRes()
 
         errorApiResponse(res, new TypeError('secret detail'))
@@ -675,35 +666,6 @@ describe('setResponseOptions', () => {
             error: 'Something went wrong. Please try again.',
             errorCode: 'server_error'
         })
-    })
-
-    it('sends name, message and stack when exposeServerError is true', () => {
-        setResponseOptions({ exposeServerError: true })
-        const { res, sent } = fakeRes()
-
-        errorApiResponse(res, new TypeError('secret detail'))
-
-        expect(sent.body?.serverError).toMatchObject({
-            name: 'TypeError',
-            message: 'secret detail'
-        })
-    })
-
-    it('leaves the server error out when exposeServerError is false', () => {
-        setResponseOptions({ exposeServerError: false })
-        const { res, sent } = fakeRes()
-
-        errorApiResponse(res, new TypeError('secret detail'))
-
-        expect(sent).toEqual({
-            status: 500,
-            body: {
-                message: 'Something went wrong. Please try again.',
-                error: 'Something went wrong. Please try again.',
-                errorCode: 'server_error'
-            }
-        })
-        expect(JSON.stringify(sent.body)).not.toContain('secret detail')
     })
 
     it('sends the serverErrorMessage option as the 500 message', () => {
@@ -721,17 +683,17 @@ describe('setResponseOptions', () => {
     })
 
     it('changes only the options that are passed', () => {
-        setResponseOptions({ exposeServerError: false })
+        setResponseOptions({ serverErrorMessage: 'Try again later' })
         setResponseOptions({})
         const { res, sent } = fakeRes()
 
         errorApiResponse(res, new Error('x'))
 
-        expect(sent.body?.serverError).toBeUndefined()
+        expect(sent.body?.message).toBe('Try again later')
     })
 
     it('does not affect errors from @qnx/errors', () => {
-        setResponseOptions({ exposeServerError: false })
+        setResponseOptions({ serverErrorMessage: 'Try again later' })
         const { res, sent } = fakeRes()
 
         errorApiResponse(res, new ApiError('Already exists', { status: 409 }))
@@ -785,8 +747,7 @@ describe('onServerError', () => {
     it('is kept when other options change', async () => {
         const onServerError = vi.fn()
         setResponseOptions({ onServerError })
-        setResponseOptions({ exposeServerError: true })
-        setResponseOptions({ exposeServerError: false })
+        setResponseOptions({ serverErrorMessage: 'Try again later' })
 
         errorApiResponse(fakeRes().res, new Error('boom'))
         await sleep(0)
@@ -1014,7 +975,7 @@ describe('error edge cases', () => {
     it.each([undefined, null, 'dev'])('rejects %o as setResponseOptions options', (options) => {
         expect(() => setResponseOptions(options as never)).toThrow(
             new TypeError(
-                'setResponseOptions needs an options object, such as { exposeServerError: true }.'
+                'setResponseOptions needs an options object, such as { onServerError: logError }.'
             )
         )
     })

@@ -114,9 +114,7 @@ if (result instanceof ApiErrorResponse) {
 
 \`fetch\` rejects when the server can't be reached, and \`res.json()\` throws for a body that isn't JSON, such as a proxy's HTML error page: catch those around the call.
 
-With axios, Angular or ofetch, pass the body they give you to the same classes: get-client-docs with topic other-libraries.
-
-If the server turns on \`exposeServerError\`, an unexpected 500 also holds \`serverError\` with a stack trace. Use it to debug, never show it.`
+With axios, Angular or ofetch, pass the body they give you to the same classes: get-client-docs with topic other-libraries.`
     },
     'auth-session': {
         packages: ['crypto', 'response', 'errors'],
@@ -190,8 +188,7 @@ What the happy-path docs don't show. Each item is a real behaviour of the packag
 
 ## \`@qnx/response\` and \`@qnx/errors\`
 
-- [ ] **Keep \`exposeServerError\` off in production.** It's off by default; if you turn it on for development, tie it to the environment, because it sends the message and stack trace of unexpected errors: get-response-docs with pattern server-error.
-- [ ] **Log your errors.** \`onServerError(error, req)\` only sees unexpected errors. Log the original yourself before throwing \`ServerError\` or \`ApiError\`.
+- [ ] **Log your errors.** Clients never get an unexpected error's details, so the log is the only place to find them. \`onServerError(error, req)\` receives every 5xx, including a thrown \`ServerError\`: pass the original error as its \`cause\` so the log has it.
 - [ ] **Convert database errors in one place.** Use the \`mapError\` option instead of a try/catch around each query, for example to send 409 for a unique violation.
 - [ ] **Register \`notFoundHandler\` and \`apiErrorHandler\` after your routes,** so unmatched routes get a JSON 404, malformed JSON gets 400 and oversized bodies 413 instead of 500.
 - [ ] **Return a body where the client expects one.** A route that returns nothing answers 204 No Content, and middleware mounted with \`app.use()\` continues to the next handler unless it takes \`next\`, which it must then call: get-response-docs with pattern handler-return-values.

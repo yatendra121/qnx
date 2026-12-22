@@ -57,7 +57,7 @@ What \`@qnx/response\` 1.0 really sends, and what you get:
 | \`ApiError\` with \`code\` | any 4xx/5xx | \`getErrorCode()\`: that code |
 | An unexpected \`Error\` | 500 with \`serverErrorMessage\` | \`getErrorCode()\`: 'server_error', \`getError()\`: the safe message |
 
-\`getError()\` is safe to show. \`serverError\`, sent only with \`exposeServerError\`, is for debugging: never show it.`,
+\`getError()\` is safe to show. The details of an unexpected error are only in the server log.`,
 
     'other-libraries': `## axios, Angular, ofetch
 
@@ -157,9 +157,9 @@ const user = new ApiResponse(body).getData() // User | undefined
 
 | Type | Description |
 | --- | --- |
-| \`ApiResponseValue<T, Extra>\` | Any body: \`data\`, \`message\`, \`error\`, \`errorCode\`, \`errors\`, \`serverError\`, all optional, plus \`setAdditional\` fields typed by \`Extra\` |
+| \`ApiResponseValue<T, Extra>\` | Any body: \`data\`, \`message\`, \`error\`, \`errorCode\`, \`errors\`, all optional, plus \`setAdditional\` fields typed by \`Extra\` |
 | \`ApiSuccessResponseValue<T, Extra>\` | \`{ data?, message? }\` plus \`setAdditional\` fields, typed by \`Extra\` |
-| \`ApiErrorResponseValue\` | \`{ errorCode, message?, error?, errors?, serverError? }\` |
+| \`ApiErrorResponseValue\` | \`{ errorCode, message?, error?, errors? }\` |
 | \`ApiResponseErrors\` | \`Record<string, string[]>\` |
 | \`ApiErrorCode\` | What \`getErrorCode()\` returns: \`'validation_failed'\`, \`'bad_request'\`, \`'unauthenticated'\`, \`'forbidden'\`, \`'not_found'\`, \`'conflict'\`, \`'too_many_requests'\`, \`'server_error'\`, or your own code |`,
 
@@ -173,7 +173,7 @@ The classes and types keep their names. What changed:
 | \`ApiSuccessResponse.getMessage()\` and \`ApiErrorResponse.getError()\` typed \`string\` | \`string \\| undefined\` |
 | \`ApiErrorResponseValue\` needs \`errors\` and \`error\` | It needs \`errorCode\`, which every 1.0 error body has |
 | \`T\` defaults to \`any\` | \`unknown\`: pass the type, as in \`new ApiResponse<User>(body)\` |
-| \`serverError: any\` | Typed \`{ name?, message?, stack? }\` |
+| \`serverError: any\` | Removed: a 1.0 server never sends it. From an older server, it's \`unknown\` |
 | \`if (res.getError())\` to detect a failure | Check \`res.ok\` or \`getErrorCode()\`: an error sent without a message has no \`error\` |
 | The IIFE build | Removed: load the ESM build from a CDN |`
 }

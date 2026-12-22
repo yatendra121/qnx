@@ -95,6 +95,7 @@ TypeScript reports each of these. In JavaScript, a removed function is `undefine
 | --- | --- |
 | `apiResponse.response(res)` | `apiResponse.send(res)` |
 | `setCallback({ logger: { serverError } })` | `setResponseOptions({ onServerError: (error, req) => ... })` |
+| `setResponseOptions({ exposeServerError })` | Delete it; JavaScript ignores it. An unexpected error's details are never sent: read them in the server log |
 | `invalidValueApiResponse(res, key, message)`, `throwInvalidValueApiResponse(key, message)` | `throw new InvalidValueError(message, { key })` |
 | `invalidApiResponse(res, errors)` | `throw new ValidationError('Validation failed', { errors })`, or `errorApiResponse(res, ...)` outside a handler |
 | `unauthenticateApiResponse(res)` | `throw new UnauthenticatedUserError()`, or `errorApiResponse(res, new UnauthenticatedUserError())` outside a handler |
@@ -113,7 +114,7 @@ These compile and run, but behave differently. Check each one.
 | --- | --- | --- |
 | A route handler that returned nothing continued to the next matching route, usually ending in a 404 | It sends `204 No Content` | Return the value to send. Middleware mounted with `app.use()` or `router.use()` still continues, unless it takes `next`: see the next row. Middleware placed in a route before its handler (`router.get('/me', authenticate, handler)`) must call `next()` |
 | Middleware mounted with `app.use()` or `router.use()` that has a `next` parameter continued when it returned without calling `next()`, even if a callback was still checking the request | It waits until the function calls `next()` or responds, as in plain Express | Call `next()`, or remove an unused `next` parameter |
-| Unexpected errors sent `serverError` with the stack | Only the `serverErrorMessage` is sent | Turn on `exposeServerError` while developing |
+| Unexpected errors sent `serverError` with the stack | Only the `serverErrorMessage` is sent, also in development | Read the details in the server log. `onServerError` receives them, or `console.error` without it |
 | Errors could be sent with status 200 through `setErrorCodes` | Errors have their real status | Update clients that only read the body |
 | A thrown `ServerError` wasn't passed to the logger | Every 5xx goes to `onServerError` | Remove your own logging of `ServerError`s, or they're logged twice |
 | `.setAdditional()` replaced the fields of an earlier call | It adds to them | |
@@ -228,7 +229,6 @@ export const profile = handlerWithAuth((req, ctx) => ({ id: ctx.userId }))
 | --- | --- |
 | `onServerError(error, req)` | Called for every error that ends as a 5xx, after the response is sent, for example to log it. Without it, errors go to `console.error` |
 | `mapError(error, req)` | Turns errors that aren't an `ApiError`, such as a database's unique-key error, into one, so handlers need no try/catch. Return `undefined` for the errors it doesn't convert, to keep their usual response. Since 1.0.0-beta.7 it also receives ZodErrors and Express's 4xx errors, such as malformed JSON |
-| `exposeServerError` | Sends an unexpected error's name, message and stack as `serverError`. Off by default, for development |
 | `serverErrorMessage` | The `message` of a 500 for an unexpected error |
 
 ```ts
@@ -272,7 +272,6 @@ import {
 } from '@qnx/response'
 
 setResponseOptions({
-    exposeServerError: process.env.NODE_ENV === 'development',
     onServerError: (error) => console.error(error)
 })
 
@@ -313,7 +312,7 @@ The classes and types keep their names, and the package still only reads a respo
 | `ApiErrorResponse.getError()` was typed `string` | `string \| undefined` |
 | `ApiErrorResponseValue` needed `errors` and `error` | It needs `errorCode`, which `@qnx/response` 1.0 always sends |
 | `T` defaulted to `any` | `unknown`: pass the type, as in `new ApiSuccessResponse<User>(body)` |
-| `serverError: any` | `{ name?: string; message?: string; stack?: string }` |
+| `serverError: any` | Removed: a 1.0 server never sends it. From an older server, it's `unknown` |
 | The IIFE build for `<script>` tags | Removed. Load the ESM build from a CDN |
 
 New:

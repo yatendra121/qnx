@@ -29,7 +29,7 @@ The response \`apiHandler\` sends when you throw each class:
 | \`ForbiddenError\`, \`NotFoundError\`, \`ConflictError\`, \`TooManyRequestsError\` | 403, 404, 409, 429 | \`{ message, error, errorCode }\`, plus \`errors\` if given | Yes |
 | \`ServerError\` | 500 | \`{ message, error, errorCode: 'server_error' }\` | Yes, so keep it safe to show |
 | \`ApiError\` and your own subclasses | The \`status\` you pass, 400-599 | \`{ message, error, errorCode }\`, plus \`errors\` if given. Without a \`code\`, \`errorCode\` comes from the status text, such as \`unprocessable_entity\` for 422 | Yes |
-| Any other error | 500 | \`{ message: 'Something went wrong. Please try again.', error, errorCode: 'server_error' }\` | No. With \`exposeServerError: true\`, also \`serverError: { name, message, stack }\` |
+| Any other error | 500 | \`{ message: 'Something went wrong. Please try again.', error, errorCode: 'server_error' }\` | No, only to \`onServerError\` |
 
 Every error body has \`message\`, \`error\` and \`errorCode\`. Every 5xx, including a thrown \`ServerError\`, is passed to \`onServerError\` from \`@qnx/response\`. Convert errors from other libraries, such as database errors, with the \`mapError\` option of \`setResponseOptions\` instead of a try/catch.`,
 

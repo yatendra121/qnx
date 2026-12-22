@@ -73,7 +73,7 @@ const removedResponseFixes: Record<string, string> = {
     errorFormatter: 'Field errors are a plain { field: string[] } object now; build it directly.',
     setCallback: 'Return a value, or call res yourself, from the apiHandler function.',
     setServerError:
-        'Throw ServerError, or set the onServerError and exposeServerError options with setResponseOptions.'
+        'Throw ServerError. To log errors, set the onServerError option with setResponseOptions.'
 }
 
 export const reviewRules: Rule[] = [
@@ -105,7 +105,7 @@ export const reviewRules: Rule[] = [
                         rule: 'plain-error-reaches-client',
                         package: RESPONSE,
                         severity: 'warning',
-                        problem: 'A plain Error thrown here is an unexpected error: the client gets a 500 with the generic serverErrorMessage, or the full stack trace if exposeServerError is on.',
+                        problem: 'A plain Error thrown here is an unexpected error: the client gets a 500 with the generic serverErrorMessage, never this message.',
                         fix: 'Throw an error from @qnx/errors with the right status and a message that is safe to show, such as NotFoundError, ConflictError or ServerError.',
                         docs: 'get-response-docs { "pattern": "server-error" }'
                     })

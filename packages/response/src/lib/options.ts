@@ -21,12 +21,6 @@ export type ErrorMapper = (
 /** Options for every response this package sends. Change them with `setResponseOptions`. */
 export interface ResponseOptions {
     /**
-     * Whether an unexpected error's name, message and stack are sent to the client as
-     * `serverError`. Defaults to `false`, so details such as connection strings or file paths
-     * can't leak. Turn it on in development to see errors in the response.
-     */
-    exposeServerError?: boolean
-    /**
      * Called for errors that end as a 5xx, for example to log them. Pass `null` to remove it.
      * Without it, the error is logged with `console.error`.
      */
@@ -45,7 +39,6 @@ export interface ResponseOptions {
 }
 
 const defaults: Required<ResponseOptions> = {
-    exposeServerError: false,
     onServerError: null,
     mapError: null,
     serverErrorMessage: 'Something went wrong. Please try again.'
@@ -77,11 +70,10 @@ export function setResponseOptions(options: ResponseOptions) {
     // JavaScript callers get no compile error for a missing options object.
     if (typeof options !== 'object' || options === null) {
         throw new TypeError(
-            'setResponseOptions needs an options object, such as { exposeServerError: true }.'
+            'setResponseOptions needs an options object, such as { onServerError: logError }.'
         )
     }
     // Checked here, at startup, rather than failing on the first error a user hits.
-    assertOption(options, 'exposeServerError', 'a boolean', (v) => typeof v === 'boolean')
     assertOption(options, 'onServerError', 'a function or null', isFunctionOrNull)
     assertOption(options, 'mapError', 'a function or null', isFunctionOrNull)
     assertOption(options, 'serverErrorMessage', 'a string', (v) => typeof v === 'string')

@@ -228,7 +228,9 @@ describe('Response Integration Testing', function () {
         const response = await request(app).get('/generate-log').set('Accept', 'application/json')
         expect(response.status).toEqual(500)
 
-        expect('Logger testing.').toEqual(response.body.serverError.message)
+        // The details are logged, not sent.
+        expect(response.body.errorCode).toEqual('server_error')
+        expect(response.text).not.toContain('Logger testing.')
     })
 
     it('checkInvalidFunctionValue', function () {

@@ -229,13 +229,11 @@ Returns `true`, and narrows `value` to `ApiErrorResponseValue`, when `value` is 
 
 | Type | Shape |
 | ---- | ----- |
-| `ApiResponseValue<T, Extra>` | Any body: `data`, `message`, `error`, `errorCode`, `errors`, `serverError` and your own fields typed by `Extra`, all optional |
+| `ApiResponseValue<T, Extra>` | Any body: `data`, `message`, `error`, `errorCode`, `errors` and your own fields typed by `Extra`, all optional |
 | `ApiSuccessResponseValue<T, Extra>` | `{ data?: T; message?: string }` and your own fields, typed by `Extra` |
-| `ApiErrorResponseValue` | `{ errorCode: string; message?; error?; errors?; serverError? }` |
+| `ApiErrorResponseValue` | `{ errorCode: string; message?; error?; errors? }` |
 | `ApiResponseErrors` | `Record<string, string[]>` |
 | `ApiErrorCode` | The codes the `@qnx/errors` classes send, `'validation_failed'`, `'bad_request'`, `'unauthenticated'`, `'forbidden'`, `'not_found'`, `'conflict'`, `'too_many_requests'` and `'server_error'`, or any other string, such as your own `'email_taken'` |
-
-`serverError` is only sent when the server turns on `exposeServerError`, for development.
 
 ## ⬆️ Upgrading from 0.x
 
@@ -248,7 +246,7 @@ The classes and types keep their names. What changed:
 | `ApiErrorResponse.getError()` is typed `string` | `string \| undefined` |
 | `ApiErrorResponseValue` needs `errors` and `error` | It needs `errorCode`, which `@qnx/response` 1.0 always sends |
 | `T` defaults to `any` | `unknown`: pass the type, as in `new ApiResponse<User>(body)` |
-| `serverError: any` | Typed as `{ name?; message?; stack? }` |
+| `serverError: any` | Removed: a 1.0 server never sends it. From an older server, it's `unknown` |
 | The IIFE build for `<script>` tags | Removed. Load the ESM build from a CDN, such as `https://cdn.jsdelivr.net/npm/@qnx/client/+esm` |
 
 ## 🤖 MCP Server

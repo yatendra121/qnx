@@ -49,7 +49,7 @@ export const packages: PackageInfo[] = [
             cls('ApiResponse', 'class ApiResponse<T = unknown>. Build with setData, setMessage, setStatusCode and the other setters, then send(res)'),
             fn('initializeApiResponse', 'initializeApiResponse<T>(): ApiResponse<T>'),
             fn('setResponseOptions',
-                "setResponseOptions(options: ResponseOptions): void. { exposeServerError: true } sends serverError (name, message, stack) in 500s; it is false by default, { onServerError: (error, req) => ... } is called for unexpected errors, { mapError: (error, req) => ApiError | undefined } converts other libraries' errors, and { serverErrorMessage } sets the 500 message"
+                "setResponseOptions(options: ResponseOptions): void. { onServerError: (error, req) => ... } is called for unexpected errors, { mapError: (error, req) => ApiError | undefined } converts other libraries' errors, and { serverErrorMessage } sets the 500 message"
             ),
             constant('apiErrorHandler', 'apiErrorHandler: ErrorRequestHandler. Express error middleware that sends errors the way apiHandler does: app.use(apiErrorHandler) after the routes'),
             constant('notFoundHandler', 'notFoundHandler: RequestHandler. Sends 404 { message: "Route not found.", error, errorCode: "not_found" }: app.use(notFoundHandler) after the routes, before apiErrorHandler'),
@@ -65,10 +65,10 @@ export const packages: PackageInfo[] = [
             ),
             type(
                 'ApiErrorBody',
-                'ApiErrorBody = { message?: string; error?: string; errorCode: string; errors?: ApiResponseErrors; serverError?; [key: string]: unknown }'),
+                'ApiErrorBody = { message?: string; error?: string; errorCode: string; errors?: ApiResponseErrors; [key: string]: unknown }'),
             type('ApiResponseBody', 'ApiResponseBody<T> = ApiSuccessBody<T> | ApiErrorBody. body.errorCode !== undefined narrows it to ApiErrorBody'),
             type('AdditionalFields', 'AdditionalFields: what setAdditional takes. Any field except data, message, error, errors and errorCode'),
-            type('ResponseOptions', 'ResponseOptions = { exposeServerError?: boolean; onServerError?: ServerErrorHandler | null; mapError?: ErrorMapper | null; serverErrorMessage?: string }'),
+            type('ResponseOptions', 'ResponseOptions = { onServerError?: ServerErrorHandler | null; mapError?: ErrorMapper | null; serverErrorMessage?: string }'),
             type('ServerErrorHandler', 'ServerErrorHandler = (error: Error, req: Request | undefined) => unknown'),
             type('ErrorMapper', 'ErrorMapper = (error: unknown, req: Request | undefined) => ApiError | null | undefined')
         ]
@@ -121,9 +121,9 @@ export const packages: PackageInfo[] = [
             cls('ApiErrorResponse', 'new ApiErrorResponse(body); getError(): string | undefined, getErrorCode(): string, getErrors(): ApiResponseErrors'),
             cls('ApiResponse', 'new ApiResponse<T, Extra>(body?); getData(): T | undefined, getMessage(), getError(), getErrorCode(), getErrors(), getField(name): Extra[name] | undefined'),
             fn('isApiErrorResponse', 'isApiErrorResponse(value: unknown): value is ApiErrorResponseValue. True for an object with a string errorCode, which every @qnx/response error body has, whatever its status'),
-            type('ApiResponseValue', 'ApiResponseValue<T, Extra>: data?, message?, error?, errorCode?, errors?, serverError?, plus setAdditional fields typed by Extra, all optional'),
+            type('ApiResponseValue', 'ApiResponseValue<T, Extra>: data?, message?, error?, errorCode?, errors?, plus setAdditional fields typed by Extra, all optional'),
             type('ApiSuccessResponseValue', 'ApiSuccessResponseValue<T, Extra>: data?, message?, plus setAdditional fields typed by Extra'),
-            type('ApiErrorResponseValue', 'ApiErrorResponseValue: errorCode, message?, error?, errors?, serverError?'),
+            type('ApiErrorResponseValue', 'ApiErrorResponseValue: errorCode, message?, error?, errors?'),
             type('ApiResponseErrors', 'ApiResponseErrors = Record<string, string[]>'),
             type('ApiErrorCode', "ApiErrorCode = 'validation_failed' | 'bad_request' | 'unauthenticated' | 'forbidden' | 'not_found' | 'conflict' | 'too_many_requests' | 'server_error' | (string & {}). What getErrorCode() returns: the built-in codes for autocomplete, or your own")
         ],

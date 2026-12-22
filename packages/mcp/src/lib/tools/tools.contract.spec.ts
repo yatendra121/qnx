@@ -109,7 +109,7 @@ describe('build-api-response matches a real Express server (B5, B11)', () => {
             errorCode: 'server_error'
         })
         expect(preview).toMatchObject({ statusCode: plain.status, body: plain.json })
-        expect(preview.notes.join(' ')).toMatch(/exposeServerError: true/)
+        expect(preview.notes.join(' ')).toMatch(/never reach the client.*onServerError/)
         expect(preview.withYourMessage).toMatchObject({ statusCode: safe.status, body: safe.json })
         // The server's own paths must not appear in a preview.
         expect(JSON.stringify(preview)).not.toContain(REPO_ROOT)
@@ -824,7 +824,6 @@ describe('get-guide code runs against the real packages', () => {
             await server.close()
     } finally {
             qnxResponse.setResponseOptions({
-                exposeServerError: true,
                 onServerError: null,
                 mapError: null,
                 serverErrorMessage: 'Internal Server Error'
@@ -878,9 +877,9 @@ describe('@qnx/response docs state real behaviour (B5, B8, B16)', () => {
         expect(text).toContain('has a `next` parameter, the request waits until it calls `next()` or responds')
     })
 
-    it('warns about the stack trace and explains the choices', async () => {
+    it('says where the stack trace goes and explains the choices', async () => {
         const text = (await callTool('get-response-docs', { pattern: 'server-error' })).text
-        for (const expected of ['setResponseOptions', 'exposeServerError', 'mapError', 'apiErrorHandler',
+        for (const expected of ['setResponseOptions', 'onServerError', 'mapError', 'apiErrorHandler',
             'ServerError',
             'stack trace']) expect(text).toContain(expected)
     })

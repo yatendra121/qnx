@@ -34,8 +34,6 @@ export type ApiResponseValue<T = unknown, Extra extends object = Record<string, 
     readonly error?: string
     readonly errorCode?: string
     readonly errors?: ApiResponseErrors
-    /** An unexpected error's details, sent only when the server turns on `exposeServerError`. */
-    readonly serverError?: { name?: string; message?: string; stack?: string }
     /** Fields the server added, such as pagination. */
     readonly [field: string]: unknown
 } & Partial<Extra>
@@ -56,7 +54,6 @@ export interface ApiErrorResponseValue {
     readonly error?: string
     readonly errorCode: string
     readonly errors?: ApiResponseErrors
-    readonly serverError?: { name?: string; message?: string; stack?: string }
     readonly [field: string]: unknown
 }
 

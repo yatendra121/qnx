@@ -976,10 +976,10 @@ const FINDINGS = [
     ['B3', 'No client example uses if (res.getError()) to detect failure', async () => !/if \(res\.getError\(\)\)/.test(blocks(await text('get-client-docs', { topic: 'all' })).join()) || 'still recommended'],
     ['B3', 'Client POST examples send Content-Type', async () => !/method: 'POST',\s*\n?\s*body/.test(await text('get-client-docs', { topic: 'all' })) || 'an example omits it'],
     ['B3', '"always defined" claims are gone', async () => !(await text('get-client-docs', { topic: 'all' })).includes('always defined') || 'still claimed'],
-    ['B5', 'server-error preview hides the error and explains exposeServerError', async () => {
+    ['B5', 'server-error preview hides the error and says where it goes', async () => {
       const o = await json('build-api-response', { type: 'server-error' })
       return (
-        (!o.body.serverError && o.notes.join(' ').includes('exposeServerError: true')) || 'serverError sent, or no note'
+        (!o.body.serverError && o.notes.join(' ').includes('onServerError')) || 'serverError sent, or no note'
       )
     }
   ],

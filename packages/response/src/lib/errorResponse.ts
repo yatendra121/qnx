@@ -59,7 +59,6 @@ export function errorApiResponse(response: ExResponse, error: unknown): ExRespon
     if (reply.headers) addErrorHeaders(response, reply.headers)
 
     const apiRes = new ApiResponse().setStatusCode(reply.status)
-    if (reply.serverError) apiRes.setAdditional({ serverError: reply.serverError })
     if (reply.message !== undefined) apiRes.setMessage(reply.message)
     if (reply.errors) apiRes.setErrors(reply.errors)
     if (reply.code) apiRes.setErrorCode(reply.code)
@@ -74,8 +73,6 @@ interface ErrorReply {
     code?: string
     /** Headers an http-error asks for, such as `WWW-Authenticate` for a 401. */
     headers?: object
-    /** An unexpected error's details, only with the `exposeServerError` option. */
-    serverError?: { name?: string; message?: string; stack?: string }
 }
 
 /**
@@ -169,8 +166,7 @@ function describeError(error: unknown, req: ExRequest | undefined): ErrorReply {
     return {
         status: 500,
         code: 'server_error',
-        message: responseOptions.serverErrorMessage,
-        serverError: responseOptions.exposeServerError ? errorDetails(error) : undefined
+        message: responseOptions.serverErrorMessage
     }
 }
 
@@ -189,16 +185,6 @@ function describeApiError(error: ApiError): ErrorReply {
     }
 }
 
-/** An error's name, message and stack. Anything can be thrown, including primitives and null. */
-function errorDetails(error: unknown): ErrorReply['serverError'] {
-    if (!isObject(error)) return { message: describeValue(error) }
-    return {
-        name: readString(error, 'name'),
-        message: readString(error, 'message'),
-        stack: readString(error, 'stack')
-    }
-}
-
 /**
  * Passes an error to `onServerError`, or `console.error` without it, after the response has been
  * sent: every 5xx, and any error that came too late to be sent. Internal: index.ts doesn't
@@ -213,7 +199,7 @@ export function reportServerError(error: unknown, req: ExRequest | undefined) {
     // unhandled rejection, which stops the process. Like queueMicrotask, this runs it after
     // the response has been sent.
     Promise.resolve()
-        // Without a logger, an unexpected error would leave no trace once exposeServerError is off.
+        // Without a logger, an unexpected error would leave no trace: the client isn't told either.
         .then(() => (logger ? logger(loggable, req) : console.error(loggable)))
         .catch((loggerError: unknown) => {
             if (!logger) return

@@ -87,8 +87,6 @@ return errorApiResponse(res, new UnauthenticatedUserError())`,
 // 500 { message: 'Something went wrong. Please try again.', error: '...', errorCode: 'server_error' }
 // and is passed to onServerError. Log it, and convert database errors in one place:
 setResponseOptions({ mapError: mapDatabaseError, onServerError: (error, req) => logger.error(error) })
-// While developing, add serverError: { name, message, stack } to the body:
-setResponseOptions({ exposeServerError: process.env.NODE_ENV === 'development' })
 
 // A 500 with your own message. It is passed to onServerError too, like every 5xx;
 // pass the original error as cause so the log has it
@@ -186,8 +184,7 @@ export function registerBuildApiResponseTool(server: McpServer) {
                 return jsonResult({
                     ...response,
                     notes: [
-                        "An unexpected error's message never reaches the client: the body has the serverErrorMessage option. It is passed to onServerError, or console.error without one.",
-                        'setResponseOptions({ exposeServerError: true }) adds serverError: { name, message, stack } to this body. Use it only while developing: the stack includes file paths.'
+                        "An unexpected error's message and stack never reach the client, not even in development: the body has the serverErrorMessage option. Read them in the server log: the error is passed to onServerError, or console.error without one."
                     ],
                     withYourMessage: {
                         description: 'throw new ServerError(message, { cause: err }) sends the message you choose. It is passed to onServerError too, like every 5xx.',

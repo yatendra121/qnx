@@ -157,20 +157,15 @@ describe('every @qnx/errors class', () => {
         })
     })
 
-    it('never sends the cause or the stack, even with exposeServerError', async () => {
-        setResponseOptions({ exposeServerError: true, onServerError: () => undefined })
-        try {
-            const cause = new Error('password=hunter2')
-            const response = await request(
-                appThrowing(() => new ConflictError('Taken.', { cause }))
-            ).get('/handler')
+    it('never sends the cause or the stack', async () => {
+        const cause = new Error('password=hunter2')
+        const response = await request(
+            appThrowing(() => new ConflictError('Taken.', { cause }))
+        ).get('/handler')
 
-            expect(response.status).toBe(409)
-            expect(response.text).not.toContain('hunter2')
-            expect(response.text).not.toContain('stack')
-        } finally {
-            setResponseOptions({ exposeServerError: false })
-        }
+        expect(response.status).toBe(409)
+        expect(response.text).not.toContain('hunter2')
+        expect(response.text).not.toContain('stack')
     })
 
     it('reports a thrown ServerError, with its cause, to onServerError but not a 4xx', async () => {

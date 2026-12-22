@@ -128,7 +128,6 @@ describe('public types', () => {
     it('keeps the configuration functions', () => {
         expectTypeOf(setResponseOptions).parameter(0).toEqualTypeOf<ResponseOptions>()
         expectTypeOf<ResponseOptions>().toEqualTypeOf<{
-            exposeServerError?: boolean
             onServerError?: ServerErrorHandler | null
             mapError?: ErrorMapper | null
             serverErrorMessage?: string

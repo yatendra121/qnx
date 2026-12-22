@@ -329,8 +329,8 @@ app.use(notFoundHandler)`,
         package: 'response',
         title: 'Client receives serverError with a stack trace',
         patterns: [/"?serverError"?\s*:/, /serverError/],
-        cause: 'An error other than an ApiError, a ZodError or a body-parser error was thrown inside apiHandler, and exposeServerError is turned on, so its name, message and stack were sent.',
-        fix: "Turn exposeServerError on only in development: setResponseOptions({ exposeServerError: process.env.NODE_ENV === 'development' }). Also convert known errors such as database errors with the mapError option, and throw ServerError or ApiError with a safe message for failures you expect.",
+        cause: 'The server runs an older @qnx/response, which can send the name, message and stack of an unexpected error. 0.x does it by default, and 1.0.0-beta.0 to beta.6 with the exposeServerError option. 1.0.0 never does.',
+        fix: 'Upgrade @qnx/response to 1.0.0, and read the details in the server log through onServerError. On 0.8.18 and 0.8.19, setResponseOptions({ exposeServerError: false }) hides them.',
         docs: 'get-response-docs { "pattern": "server-error" }'
     },
     {

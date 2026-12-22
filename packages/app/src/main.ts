@@ -31,8 +31,6 @@ app.use(express.urlencoded({ extended: true }))
 app.use(express.json())
 
 setResponseOptions({
-    // A development app: show unexpected errors in the response. The default hides them.
-    exposeServerError: true,
     // Logs an unexpected error in its request's log entry.
     onServerError: logServerError
 })

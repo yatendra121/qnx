@@ -40,8 +40,6 @@ export interface ApiErrorBody {
     error?: string
     errorCode: string
     errors?: ApiResponseErrors
-    /** An unexpected error's details, sent only with the `exposeServerError` option. */
-    serverError?: { name?: string; message?: string; stack?: string }
     [key: string]: unknown
 }
 

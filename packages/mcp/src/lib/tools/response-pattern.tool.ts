@@ -253,11 +253,11 @@ throw new UnauthenticatedUserError('Session expired.')
 return errorApiResponse(res, new UnauthenticatedUserError())`
     },
     'server-error': {
-        description: `Any error that isn't an \`ApiError\`, a ZodError or a body-parser error is unexpected: it's sent as a 500 with only \`serverErrorMessage\` ("Something went wrong. Please try again."), and passed to \`onServerError\`. Its message and stack are sent as \`serverError\` only if you turn on \`exposeServerError\`, which is for development.
+        description: `Any error that isn't an \`ApiError\`, a ZodError or a body-parser error is unexpected: it's sent as a 500 with only \`serverErrorMessage\` ("Something went wrong. Please try again."), and passed to \`onServerError\`. Its message and stack trace are never sent to the client, not even in development: read them in the server log.
 
 | You throw | Status | Body | \`onServerError\` called |
 | --- | --- | --- | --- |
-| \`new Error('...')\`, or any other unknown value | 500 | \`{ message, error, errorCode: 'server_error' }\`, plus \`serverError: { name, message, stack }\` with \`exposeServerError: true\` | Yes |
+| \`new Error('...')\`, or any other unknown value | 500 | \`{ message, error, errorCode: 'server_error' }\` | Yes |
 | An error \`mapError\` converts to a 4xx, such as a database unique violation | The \`ApiError\`'s status | The \`ApiError\`'s body | No |
 | \`new ServerError('Safe text')\` | 500 | \`{ message: 'Safe text', error: 'Safe text', errorCode: 'server_error' }\` | Yes, like every 5xx |
 | \`new ApiError('Safe text', { status: 503 })\` | 503 | \`{ message: 'Safe text', error: 'Safe text', errorCode: 'service_unavailable' }\` | Yes, like every 5xx |
@@ -283,7 +283,6 @@ const mapDatabaseError = (error: unknown) => {
 }
 
 setResponseOptions({
-    exposeServerError: process.env.NODE_ENV === 'development', // stack traces only while developing
     serverErrorMessage: 'Something went wrong. Please try again.',
     mapError: mapDatabaseError,
     onServerError: logServerError // with app.use(requestLogger), logged in the request's entry
@@ -322,7 +321,7 @@ router.delete('/:id', apiHandler({ params: idParams }, remove))`
 | \`asyncValidatorHandler\` | The old name of \`apiHandler\`: the same function, deprecated. Versions before 1.0.0-beta.4 have only this name |
 | \`createHandler({ context })\` | Returns a version of \`apiHandler\` whose functions receive \`(req, ctx, res, next)\`: see handler-context |
 | \`initializeApiResponse()\` | Starts a response. \`new ApiResponse()\` and \`ApiResponse.getInstance()\` do the same |
-| \`setResponseOptions({ exposeServerError, onServerError, mapError, serverErrorMessage })\` | \`exposeServerError: true\` adds \`serverError\` with the name, message and stack to 500s; it's \`false\` by default. \`onServerError(error, req)\` is called for unexpected errors (type \`ServerErrorHandler\`). \`mapError(error, req)\` turns other libraries' errors into an \`ApiError\` (type \`ErrorMapper\`), and \`serverErrorMessage\` sets the 500 message. See server-error |
+| \`setResponseOptions({ onServerError, mapError, serverErrorMessage })\` | \`onServerError(error, req)\` is called for unexpected errors (type \`ServerErrorHandler\`). \`mapError(error, req)\` turns other libraries' errors into an \`ApiError\` (type \`ErrorMapper\`), and \`serverErrorMessage\` sets the 500 message. See server-error |
 | \`notFoundHandler\` | Express middleware that sends 404 \`{ message: 'Route not found.', error, errorCode: 'not_found' }\`: \`app.use(notFoundHandler)\` after your routes |
 | \`apiErrorHandler\` | Express error middleware that sends errors the way the handler does: \`app.use(apiErrorHandler)\` after your routes |
 | \`errorApiResponse(res, error)\` | Sends the response for any error, the way the handler does. Use it in plain Express code |

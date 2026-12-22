@@ -294,7 +294,6 @@ Call `setResponseOptions` once, when the app starts. Only the options you pass a
 | --- | --- | --- |
 | `onServerError` | Logs with `console.error` | Receives each error sent as a 5xx, with its request |
 | `mapError` | None | Converts errors that aren't an `ApiError`. It can't be async |
-| `exposeServerError` | `false` | Adds the name, message and stack of an unexpected error to its response as `serverError`. For development only |
 | `serverErrorMessage` | `Something went wrong. Please try again.` | The message of a 500 for an unexpected error |
 
 Pass `null` to remove `onServerError` or `mapError`.
@@ -305,12 +304,11 @@ Pass `null` to remove `onServerError` or `mapError`.
 import { setResponseOptions } from '@qnx/response'
 
 setResponseOptions({
-  onServerError: (error, req) => logger.error({ err: error, path: req?.originalUrl }, 'Request failed'),
-  exposeServerError: process.env.NODE_ENV === 'development'
+  onServerError: (error, req) => logger.error({ err: error, path: req?.originalUrl }, 'Request failed')
 })
 ```
 
-It runs after the response is sent and can be async. A logger that fails doesn't affect the app.
+The client never gets the details of an unexpected error, so the log is where to find them. `onServerError` runs after the response is sent and can be async. A logger that fails doesn't affect the app.
 
 ### Convert errors from other libraries
 

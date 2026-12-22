@@ -134,7 +134,7 @@ const onServerError: ServerErrorHandler = (error, req) => {
   expectTypeOf(error).toEqualTypeOf<Error>()
   expectTypeOf(req).toEqualTypeOf<Request | undefined>()
 }
-const options: ResponseOptions = { mapError, onServerError, exposeServerError: false }
+const options: ResponseOptions = { mapError, onServerError }
 setResponseOptions(options)
 // @ts-expect-error serverErrorMessage is a string
 setResponseOptions({ serverErrorMessage: 1 })

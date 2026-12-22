@@ -284,10 +284,6 @@ describe('responses in a real Express app', () => {
 })
 
 describe('apiHandler with unusual thrown values', () => {
-    // These tests read serverError, which is only sent when exposed.
-    beforeEach(() => setResponseOptions({ exposeServerError: true }))
-    afterEach(() => setResponseOptions({ exposeServerError: false }))
-
     it.each([
         ['null', () => Promise.reject(null)],
         ['undefined', () => Promise.reject()],
@@ -308,17 +304,11 @@ describe('apiHandler with unusual thrown values', () => {
 
         expect(escaped).not.toHaveBeenCalled()
         expect(response.status).toBe(500)
-        expect(response.body.serverError).toBeDefined()
-    })
-
-    it('reports the value of a thrown primitive', async () => {
-        const app = jsonApp()
-        app.get(
-            '/',
-            apiHandler(() => Promise.reject('boom'))
-        )
-
-        expect((await request(app).get('/')).body.serverError).toEqual({ message: 'boom' })
+        expect(response.body).toEqual({
+            message: 'Something went wrong. Please try again.',
+            error: 'Something went wrong. Please try again.',
+            errorCode: 'server_error'
+        })
     })
 
     it.each([
@@ -378,19 +368,6 @@ describe('apiHandler with unusual thrown values', () => {
         await sleep(0)
 
         expect(serverError.mock.calls[0][0]).toBe(error)
-    })
-
-    it('keeps name, message and stack of a real Error', async () => {
-        const app = jsonApp()
-        app.get(
-            '/',
-            apiHandler(() => Promise.reject(new TypeError('bad')))
-        )
-
-        const { serverError } = (await request(app).get('/')).body
-
-        expect(serverError).toMatchObject({ name: 'TypeError', message: 'bad' })
-        expect(serverError.stack).toContain('TypeError: bad')
     })
 })
 
@@ -621,7 +598,7 @@ describe('apiHandler with hostile thrown values', () => {
         ]
     ])('sends a JSON 500 for %s', async (_label, makeValue) => {
         const onServerError = vi.fn()
-        setResponseOptions({ onServerError, exposeServerError: true })
+        setResponseOptions({ onServerError })
         const app = express()
         app.get(
             '/',
@@ -632,7 +609,6 @@ describe('apiHandler with hostile thrown values', () => {
 
         const response = await request(app).get('/')
         await sleep(0)
-        setResponseOptions({ exposeServerError: false })
 
         expect(response.status).toBe(500)
         expect(response.body.errorCode).toBe('server_error')
