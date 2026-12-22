@@ -158,20 +158,24 @@ app.get('/users', apiHandler({ query: listQuery }, async (req) => {
 
 ### Files and streams
 
-`res.sendFile()`, `res.download()` and `res.render()` work as in plain Express. Return a stream you pipe, or the 204 is sent first:
+`res.sendFile()`, `res.download()` and `res.render()` work as in plain Express. To send a stream, wait for `pipeline`:
 
 ```ts
+import { pipeline } from 'node:stream/promises'
+
 app.get('/report', apiHandler((req, res) => {
-  res.download('/data/report.pdf')
+  res.download('/data/report.pdf') // a missing file is a 404, from apiErrorHandler
 }))
 
-app.get('/export', apiHandler((req, res) => {
+app.get('/export', apiHandler(async (req, res) => {
   res.type('text/csv')
-  return createReadStream('/data/users.csv').pipe(res)
+  await pipeline(users.exportCsv(), res) // a readable stream
 }))
 ```
 
-The same goes for any response sent later in a callback: return a promise that waits for it.
+If the stream fails, `pipeline` closes the response and the error goes to `onServerError`. Don't use `stream.pipe(res)`: there, an error in the stream, such as a missing file, stops the server.
+
+To respond in a callback, return a promise that waits for it. Otherwise the 204 is sent first, and the callback's own response throws an error that stops the server.
 
 ## Validation
 
@@ -233,10 +237,12 @@ import { InvalidValueError, ValidationError } from '@qnx/errors'
 
 throw new InvalidValueError('Current password is incorrect.', { key: 'currentPassword' })
 
-throw new ValidationError('Check the highlighted fields.', {
+throw new ValidationError('Validation failed', {
   errors: { startDate: 'Choose a later date.', seats: ['Only 2 seats are left.'] }
 })
 ```
+
+The response's `message` is the first field error, "Choose a later date." here. `ValidationError`'s own message is sent only when `errors` is empty.
 
 ## Errors
 
@@ -270,9 +276,9 @@ export class PaymentRequiredError extends ApiError {
 | Error | Response |
 | --- | --- |
 | From `@qnx/errors`, or your own `ApiError` class | Its status, message, code and field errors |
+| One that [`mapError`](#convert-errors-from-other-libraries) converts | That error's response |
 | A ZodError | 400 `validation_failed` with field errors |
 | A 4xx from Express or its middleware | Its own status: 400 for malformed JSON, 413 for a body that is too large, 404 for a missing file |
-| One that [`mapError`](#convert-errors-from-other-libraries) converts | That error's response |
 | Anything else | 500 `server_error` with a general message. The details go to [`onServerError`](#log-server-errors) |
 
 An error thrown after the response was sent, or after `next()` was called, can't reach the client. It goes to `onServerError` instead.
@@ -284,7 +290,7 @@ Call `setResponseOptions` once, when the app starts. Only the options you pass a
 | Option | Default | Purpose |
 | --- | --- | --- |
 | `onServerError` | Logs with `console.error` | Receives each error sent as a 5xx, with its request |
-| `mapError` | None | Converts errors from other libraries. It can't be async |
+| `mapError` | None | Converts errors that aren't an `ApiError`. It can't be async |
 | `exposeServerError` | `false` | Adds the name, message and stack of an unexpected error to its response as `serverError`. For development only |
 | `serverErrorMessage` | `Something went wrong. Please try again.` | The message of a 500 for an unexpected error |
 
@@ -324,6 +330,12 @@ setResponseOptions({
 
 Some libraries, such as drizzle, wrap the database error: check `error.cause` too.
 
+`mapError` receives every error that isn't an `ApiError`, so it can also change the 400 of a ZodError or malformed JSON. If your schemas validate every request, for example, a ZodError can only come from your own data, and is a bug to log. Add this to your `mapError`:
+
+```ts
+if (error instanceof z.ZodError) return new ServerError() // onServerError gets the ZodError
+```
+
 ## Middleware and authentication
 
 ### Give handlers the signed-in user
@@ -353,7 +365,7 @@ app.put('/me', authHandler({ body: updateUser }, async (req, ctx) => {
 
 ### Write middleware
 
-`apiHandler` also works for middleware. In a route, call `next()` to continue; in `app.use()` or `router.use()`, returning nothing is enough.
+`apiHandler` also works for middleware. Call `next()` to continue, as in plain Express:
 
 ```ts
 export const requireAdmin = apiHandler(async (req, res, next) => {
@@ -366,6 +378,8 @@ app.delete('/users/:id', requireAdmin, apiHandler({ params: userParams }, async 
   await users.remove(req.params.id)
 }))
 ```
+
+Without `next()`, middleware in a route sends a 204. In `app.use()` and `router.use()` it continues anyway, as in 0.x.
 
 In middleware without `apiHandler`, send an error with `errorApiResponse`, or pass it to `next(error)`:
 

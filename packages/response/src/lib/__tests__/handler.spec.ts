@@ -1,6 +1,7 @@
 import { createReadStream, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { pipeline } from 'node:stream/promises'
 import express from 'express'
 import express4 from 'express4'
 import type { NextFunction, Request, Response } from 'express'
@@ -1019,9 +1020,32 @@ describe('apiHandler with responses sent later: sendFile, download and render', 
             expect(response.text).not.toContain('report.txt')
             expect(stream.destroyed).toBe(true)
             await vi.waitFor(() => expect(onServerError).toHaveBeenCalledOnce())
-            expect(onServerError.mock.calls[0]?.[0].message).toContain('return stream.pipe(res)')
+            expect(onServerError.mock.calls[0]?.[0].message).toContain(
+                'await pipeline(stream, res)'
+            )
 
             expect((await request(app).get('/piped')).text).toBe('report body')
+        })
+
+        it('sends a stream with pipeline, and logs a missing file without stopping the server', async () => {
+            const onServerError = vi.fn()
+            setResponseOptions({ onServerError })
+            const app = createApp()
+            app.get(
+                '/:name',
+                apiHandler(async (req: Request<{ name: string }>, res) => {
+                    res.type('txt')
+                    await pipeline(createReadStream(join(dir, req.params.name)), res)
+                })
+            )
+
+            const sent = await request(app).get('/report.txt')
+            expect([sent.status, sent.text]).toEqual([200, 'report body'])
+
+            // pipeline() closes the response with the stream, so the client sees a failure.
+            await expect(request(app).get('/missing.txt')).rejects.toThrow('socket hang up')
+            await vi.waitFor(() => expect(onServerError).toHaveBeenCalledOnce())
+            expect(onServerError.mock.calls[0]?.[0].code).toBe('ENOENT')
         })
 
         it('reports a returned stream of a missing file, without an uncaught exception', async () => {

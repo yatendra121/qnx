@@ -13,12 +13,13 @@ import { responseOptions } from './options'
  * `errorApiResponse(res, new ForbiddenError())`. Errors are handled in this order:
  *
  * 1. `ApiError` and its subclasses: its status, message, field errors and code.
- * 2. A ZodError: 400 with the field errors, like a `ValidationError`.
- * 3. A 4xx error from Express or its middleware (http-errors), such as body-parser's malformed JSON
+ * 2. The `mapError` option, when it returns an `ApiError`. It comes before the rules below, so it
+ *    can change them.
+ * 3. A ZodError: 400 with the field errors, like a `ValidationError`.
+ * 4. A 4xx error from Express or its middleware (http-errors), such as body-parser's malformed JSON
  *    (400), body too large (413) or a malformed URL parameter (400). A message that isn't safe to
  *    show (`expose: false`), such as a missing file's path from `res.sendFile`, is replaced by the
  *    status text.
- * 4. The `mapError` option, when it returns an `ApiError`.
  * 5. Anything else: 500, like a `ServerError`, with the `serverErrorMessage` option.
  *
  * Every 5xx, including a thrown `ServerError`, is passed to `onServerError` (or `console.error`
@@ -65,7 +66,7 @@ export function errorApiResponse(response: ExResponse, error: unknown): ExRespon
     return apiRes.send(response)
 }
 
-/** What an error response contains. Without a `message`, the first field error is sent. */
+/** What an error response contains. */
 interface ErrorReply {
     status: number
     message?: string
@@ -133,16 +134,15 @@ const bodyHeaders: ReadonlySet<string> = new Set([
 function describeError(error: unknown, req: ExRequest | undefined): ErrorReply {
     try {
         if (error instanceof ApiError) return describeApiError(error)
+        // Before the rules below, so an app can change them: a ZodError from its own data, for
+        // example, is a bug to log rather than the client's mistake.
+        const mapped = mapError(error, req)
+        if (mapped) return describeApiError(mapped)
         if (isZodError(error)) {
-            return {
-                status: 400,
-                code: 'validation_failed',
-                // Sent only without field errors, which have the first one as the message.
-                message: error.issues.length === 0 ? 'Validation failed.' : undefined,
-                errors: groupFieldErrors(
-                    error.issues.map((issue) => [fieldKey(issue.path), issue.message])
-                )
-            }
+            const errors = groupFieldErrors(
+                error.issues.map((issue) => [fieldKey(issue.path), issue.message])
+            )
+            return describeApiError(new ValidationError('Validation failed.', { errors }))
         }
         if (isClientHttpError(error)) {
             // An error that isn't safe to show, such as a missing file from res.sendFile, whose
@@ -153,8 +153,6 @@ function describeError(error: unknown, req: ExRequest | undefined): ErrorReply {
                 headers: isObject(error.headers) ? error.headers : undefined
             }
         }
-        const mapped = mapError(error, req)
-        if (mapped) return describeApiError(mapped)
     } catch {
         // A thrown value that can't be read, such as one whose `name` getter throws, is a 500 too.
     }
@@ -224,7 +222,7 @@ export function reportServerError(error: unknown, req: ExRequest | undefined) {
 
 /**
  * Calls the `mapError` option. A mapper that throws must not hide the original error, which is
- * sent as a 500; the mapper's own error is reported too, since it is a bug to fix.
+ * handled as if there were no mapper; the mapper's own error is reported too, since it is a bug.
  */
 function mapError(error: unknown, req: ExRequest | undefined): ApiError | undefined {
     if (!responseOptions.mapError) return undefined

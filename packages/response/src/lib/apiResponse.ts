@@ -88,10 +88,10 @@ export class ApiResponse<T = unknown> {
      */
     #additionalData: Record<string, unknown> = {}
 
-    protected data?: T
-    protected errorCode?: string
-    protected errors?: ApiResponseErrors
-    protected message?: string
+    private data?: T
+    private errorCode?: string
+    private errors?: ApiResponseErrors
+    private message?: string
 
     /**
      * Returns a new instance of ApiResponse.
@@ -203,7 +203,7 @@ export class ApiResponse<T = unknown> {
         const status =
             this.#statusCode ?? statusSetOn(response, errors ? 400 : 201) ?? (errors ? 400 : 200)
         // The standard fields always come in this order, whichever setter ran first: data,
-        // message, error, errorCode, errors. Then a subclass's own fields, then setAdditional's.
+        // message, error, errorCode, errors. Then setAdditional's.
         const body: Record<string, unknown> = {}
         if (this.data !== undefined) body.data = this.data
         const message = this.message ?? (errors ? firstError(errors) : undefined)
@@ -218,11 +218,6 @@ export class ApiResponse<T = unknown> {
                 (status === 400 && errors ? 'validation_failed' : codeForStatus(status))
         }
         if (errors) body.errors = errors
-        // Class fields exist on the instance even when unset, so undefined ones are skipped.
-        for (const key of Object.keys(this)) {
-            const value = this[key as keyof this]
-            if (value !== undefined && !standardFields.has(key)) body[key] = value
-        }
         return response.status(status).json({ ...body, ...this.#additionalData })
     }
 }

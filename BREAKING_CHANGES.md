@@ -121,6 +121,7 @@ These compile and run, but behave differently. Check each one.
 | A function that called `next()` and then returned a value or threw also sent a response | Nothing is sent after `next()`. A thrown error goes to `onServerError` | |
 | An error thrown after the response had started was dropped, and a half-sent response hung | It goes to `onServerError`, and an unfinished response is closed | |
 | `.setErrors()` without `.setStatusCode()` sent 200 | It sends 400. An empty object, `setErrors({})`, counts as no field errors and still sends 200 | |
+| Your own `ApiResponse` subclass could add fields to the body as properties | Only what the methods set is sent | Add them with `this.setAdditional({ page })`. `data`, `message` and the other fields are now private |
 | `.setErrorCode()` on a success response sent `errorCode` | `errorCode` is sent only from status 400, so it always means an error | |
 | Responses were sent with `res.send()` | They're sent with `res.json()`, and a 204 with `res.end()` | Give hand-written `res` fakes in unit tests `status`, `json` and `end`, or test with supertest |
 | Error responses kept the `Content-Type`, `Content-Disposition`, `ETag` and caching headers the handler set | Those are removed, and `Cache-Control` becomes `no-store`. Headers such as CORS and `Retry-After` are kept | |
@@ -225,7 +226,7 @@ export const profile = handlerWithAuth((req, ctx) => ({ id: ctx.userId }))
 | Option | What it does |
 | --- | --- |
 | `onServerError(error, req)` | Called for every error that ends as a 5xx, after the response is sent, for example to log it. Without it, errors go to `console.error` |
-| `mapError(error, req)` | Turns errors that aren't an `ApiError`, such as a database's unique-key error, into one, so handlers need no try/catch. Return `undefined` to keep the 500 |
+| `mapError(error, req)` | Turns errors that aren't an `ApiError`, such as a database's unique-key error, into one, so handlers need no try/catch. Return `undefined` for the errors it doesn't convert, to keep their usual response. Since 1.0.0-beta.7 it also receives ZodErrors and Express's 4xx errors, such as malformed JSON |
 | `exposeServerError` | Sends an unexpected error's name, message and stack as `serverError`. Off by default, for development |
 | `serverErrorMessage` | The `message` of a 500 for an unexpected error |
 

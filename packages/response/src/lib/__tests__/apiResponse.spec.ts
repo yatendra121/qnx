@@ -154,12 +154,11 @@ describe('ApiResponse', () => {
         expect(sendBody(response)).toEqual(sendBody(response))
     })
 
-    it("sends a subclass's own fields", () => {
+    it('sends only what its methods set, not other properties of the builder', () => {
         class PagedResponse extends ApiResponse {
-            page?: number
+            requestId = 'internal'
             setPage(page: number) {
-                this.page = page
-                return this
+                return this.setAdditional({ page })
             }
         }
 

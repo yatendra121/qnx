@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import {
     ApiError,
+    BadRequestError,
     ConflictError,
     InvalidValueError,
     ServerError,
@@ -329,11 +330,10 @@ describe("a URL parameter that can't be decoded", () => {
     it.each([
         ['Express 4', express4 as unknown as typeof express],
         ['Express 5', express]
-    ])('sends 400 in %s, without logging it or calling mapError', async (_, createApp) => {
+    ])('sends 400 in %s, without logging it', async (_, createApp) => {
         const onServerError = vi.fn()
-        const mapError = vi.fn(() => undefined)
         const handler = vi.fn()
-        setResponseOptions({ onServerError, mapError })
+        setResponseOptions({ onServerError })
         const app = createApp()
         app.get('/users/:id', apiHandler(handler))
         app.use(apiErrorHandler)
@@ -349,7 +349,6 @@ describe("a URL parameter that can't be decoded", () => {
         })
         expect(handler).not.toHaveBeenCalled()
         expect(onServerError).not.toHaveBeenCalled()
-        expect(mapError).not.toHaveBeenCalled()
     })
 
     it('keeps a URIError from your own code a 500', async () => {
@@ -388,16 +387,64 @@ describe('mapError', () => {
         expect(onServerError).toHaveBeenCalledTimes(1)
     })
 
-    it('is not called for ApiError, zod or body-parser errors', async () => {
-        const mapError = vi.fn(() => undefined)
-        setResponseOptions({ mapError })
-        await get(() => new NotFoundError())
-        await get(() => z.string().parse(1))
-        await request(appThrowing(() => 0))
+    const postMalformedJson = () =>
+        request(appThrowing(() => 0))
             .post('/')
             .set('content-type', 'application/json')
             .send('{')
+
+    it('is not called for an ApiError', async () => {
+        const mapError = vi.fn(() => new ConflictError())
+        setResponseOptions({ mapError })
+        expect((await get(() => new NotFoundError())).status).toBe(404)
         expect(mapError).not.toHaveBeenCalled()
+    })
+
+    it('leaves a ZodError and a body-parser error as they are when it returns nothing', async () => {
+        const mapError = vi.fn(() => undefined)
+        setResponseOptions({ mapError })
+        const zod = await get(() => z.string('Not a string.').parse(1))
+        expect([zod.status, zod.body.message]).toEqual([400, 'Not a string.'])
+        const malformed = await postMalformedJson()
+        expect([malformed.status, malformed.body.errorCode]).toEqual([400, 'bad_request'])
+        expect(mapError).toHaveBeenCalledTimes(2)
+    })
+
+    it('can make a ZodError a 500, which is logged and names no fields', async () => {
+        const onServerError = vi.fn()
+        setResponseOptions({
+            onServerError,
+            mapError: (error) => (error instanceof z.ZodError ? new ServerError() : undefined)
+        })
+        const { status, body } = await get(() =>
+            z.object({ DB_PASSWORD: z.string() }).parse({ DB_PASSWORD: undefined })
+        )
+        await sleep(0)
+        expect(status).toBe(500)
+        expect(JSON.stringify(body)).not.toContain('DB_PASSWORD')
+        expect(onServerError.mock.calls[0]?.[0]).toBeInstanceOf(z.ZodError)
+    })
+
+    it('can change the response of an Express error', async () => {
+        setResponseOptions({
+            mapError: (error) =>
+                error instanceof SyntaxError ? new BadRequestError('Send valid JSON.') : undefined
+        })
+        const { status, body } = await postMalformedJson()
+        expect([status, body.message]).toEqual([400, 'Send valid JSON.'])
+    })
+
+    it('still sends a ZodError as a 400 when the mapper throws on it', async () => {
+        const onServerError = vi.fn()
+        setResponseOptions({
+            onServerError,
+            mapError: () => {
+                throw new Error('mapper bug')
+            }
+        })
+        expect((await get(() => z.string().parse(1))).status).toBe(400)
+        await sleep(0)
+        expect(onServerError.mock.calls.map(([error]) => error.message)).toEqual(['mapper bug'])
     })
 
     it('receives the request', async () => {
@@ -573,6 +620,31 @@ describe('server error logger', () => {
 })
 
 describe('setResponseOptions', () => {
+    it("adds the options an older copy of this package doesn't have", async () => {
+        const key = Symbol.for('@qnx/response.options')
+        const shared = globalThis as { [key: symbol]: object | undefined }
+        const current = shared[key]
+        // An older version, loaded first, whose app has already set an option.
+        const older = { exposeServerError: true, onServerError: null, mapError: null }
+        shared[key] = older
+        try {
+            vi.resetModules()
+            const { responseOptions, setResponseOptions } = await import('../options')
+            expect(responseOptions).toBe(older)
+            expect(responseOptions).toEqual({
+                exposeServerError: true,
+                onServerError: null,
+                mapError: null,
+                serverErrorMessage: 'Something went wrong. Please try again.'
+            })
+            setResponseOptions({ serverErrorMessage: 'Try again later.' })
+            expect(responseOptions.serverErrorMessage).toBe('Try again later.')
+        } finally {
+            shared[key] = current
+            vi.resetModules()
+        }
+    })
+
     it.each([
         [
             { onServerError: 'console' },

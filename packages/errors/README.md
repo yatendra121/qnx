@@ -117,12 +117,12 @@ error.errors // { currentPassword: ['Current password is incorrect.'] }
 
 ### `ValidationError`
 
-Use when multiple fields fail validation. Pass the field errors as `errors`. To collect them one check at a time, push into a plain object:
+Use when multiple fields fail validation. Pass the field errors as `errors`. To collect them one check at a time, push into a plain object. In the response, `message` is the first field error; the error's own message is sent only when `errors` is empty.
 
 ```ts
 import { ValidationError } from '@qnx/errors'
 
-const error = new ValidationError('Check the highlighted fields.', {
+const error = new ValidationError('Validation failed', {
   errors: {
     email: 'Email is required.',
     password: ['Use at least 8 characters.', 'Include a number.']
@@ -140,7 +140,7 @@ const errors: ApiResponseErrors = {}
 if (!email) (errors.email ??= []).push('Email is required.')
 if (password.length < 8) (errors.password ??= []).push('Use at least 8 characters.')
 if (!/\d/.test(password)) (errors.password ??= []).push('Include a number.')
-if (Object.keys(errors).length > 0) throw new ValidationError('Check the highlighted fields.', { errors })
+if (Object.keys(errors).length > 0) throw new ValidationError('Validation failed', { errors })
 ```
 
 ---

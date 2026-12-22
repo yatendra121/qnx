@@ -11,7 +11,7 @@ export type ServerErrorHandler = (error: Error, req: ExRequest | undefined) => u
 
 /**
  * Turns an error that isn't an `ApiError` (for example a database error) into one. Return
- * `undefined` or `null` to leave it as a 500.
+ * `undefined` or `null` for every error it doesn't convert, to keep the usual response.
  */
 export type ErrorMapper = (
     error: unknown,
@@ -32,9 +32,9 @@ export interface ResponseOptions {
      */
     onServerError?: ServerErrorHandler | null
     /**
-     * Converts errors that aren't an `ApiError`, a ZodError or a body-parser error, so handlers
-     * don't need try/catch for them. Pass `null` to remove it. If it throws, the original error
-     * is handled as a 500.
+     * Converts errors that aren't an `ApiError`, so handlers don't need try/catch for them. It
+     * comes before the rules for ZodErrors and Express's 4xx errors, so it can change those too.
+     * Pass `null` to remove it. If it throws, the original error is handled as without it.
      */
     mapError?: ErrorMapper | null
     /**
@@ -44,19 +44,26 @@ export interface ResponseOptions {
     serverErrorMessage?: string
 }
 
+const defaults: Required<ResponseOptions> = {
+    exposeServerError: false,
+    onServerError: null,
+    mapError: null,
+    serverErrorMessage: 'Something went wrong. Please try again.'
+}
+
 /**
  * The current options. Internal: index.ts doesn't export it.
  *
  * They're kept on a global, so an app that loads both the ESM and the CommonJS build (an ESM app
  * with a CommonJS helper or dependency) has one set. Otherwise errors from handlers of the other
- * build would skip its `onServerError`.
+ * build would skip its `onServerError`. When an older version created it, the options that version
+ * doesn't have get their defaults here; without them, `setResponseOptions` would ignore them.
  */
-const shared = globalThis as { [key: symbol]: Required<ResponseOptions> | undefined }
-export const responseOptions = (shared[Symbol.for('@qnx/response.options')] ??= {
-    exposeServerError: false,
-    onServerError: null,
-    mapError: null,
-    serverErrorMessage: 'Something went wrong. Please try again.'
+const shared = globalThis as { [key: symbol]: ResponseOptions | undefined }
+const key = Symbol.for('@qnx/response.options')
+export const responseOptions: Required<ResponseOptions> = Object.assign((shared[key] ??= {}), {
+    ...defaults,
+    ...shared[key]
 })
 
 /**

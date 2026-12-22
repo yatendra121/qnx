@@ -39,14 +39,14 @@ export interface ContextHandler<Context> {
  * Turns an async function into an Express handler. What it returns is sent as the response, and
  * anything it throws becomes an error response, so no try/catch is needed.
  *
- * Returning nothing sends 204 No Content in a route (`router.get`, `router.post`, ...). In
- * middleware mounted with `app.use` or `router.use`, it continues to the next handler instead,
- * as in 0.x. Middleware can also call `next()`, as in plain Express; after it, nothing is sent,
- * and an error thrown is passed to `onServerError`.
+ * Returning nothing sends 204 No Content. Middleware calls `next()` to continue, as in plain
+ * Express; after it, nothing is sent, and an error thrown is passed to `onServerError`. In
+ * middleware mounted with `app.use` or `router.use`, returning nothing continues too, as in 0.x.
  *
- * A response sent in another callback, such as `stream.pipe(res)`, must be returned
- * (`return stream.pipe(res)`), or the 204 is sent first. `res.sendFile`, `res.download` and
- * `res.render` need no return: nothing more is sent after them.
+ * `res.sendFile`, `res.download` and `res.render` work as in plain Express. To send a stream, use
+ * `await pipeline(stream, res)` from `node:stream/promises`: with `stream.pipe(res)`, an error in
+ * the stream, such as a missing file, is an uncaught exception. A response sent later in a callback
+ * needs a promise that waits for it, or the 204 is sent first and the callback's response throws.
  *
  * Data is sent with the status set by `res.status(...)`, or 200. A returned Error is handled like
  * a thrown one.
@@ -294,7 +294,7 @@ function sendResult(res: ExResponse, result: unknown, nextCalled: boolean) {
     if (isUnreadBody(result)) {
         discardBody(result)
         throw new TypeError(
-            'The handler returned a stream, fetch Response or Blob, which can\'t be sent as data. Use "return stream.pipe(res)", or return its content, such as "return response.json()".'
+            'The handler returned a stream, fetch Response or Blob, which can\'t be sent as data. Use "await pipeline(stream, res)" from node:stream/promises, or return its content, such as "return response.json()".'
         )
     }
     ApiResponse.getInstance().setData(result).send(res)
