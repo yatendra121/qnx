@@ -51,7 +51,7 @@ export function errorApiResponse(response: ExResponse, error: unknown): ExRespon
         return response
     }
 
-    const reply = describeErrorSafely(error, req)
+    const reply = describeError(error, req)
     // The original error, not a mapped one, is what helps when reading the logs.
     if (reply.status >= 500) reportServerError(error, req)
     resetContentHeaders(response)
@@ -98,10 +98,9 @@ const contentHeaders = [
  * error isn't cached by a CDN for as long as the content would have been.
  */
 function resetContentHeaders(response: Partial<ExResponse>) {
-    // A response Express didn't create, such as a test double, may have no header methods.
-    if (!response.removeHeader || !response.hasHeader || !response.setHeader) return
-    for (const header of contentHeaders) response.removeHeader(header)
-    if (response.hasHeader('cache-control')) response.setHeader('cache-control', 'no-store')
+    // Optional calls: a response Express didn't create, such as a test double, may lack them.
+    for (const header of contentHeaders) response.removeHeader?.(header)
+    if (response.hasHeader?.('cache-control')) response.setHeader?.('cache-control', 'no-store')
 }
 
 /**
@@ -110,13 +109,11 @@ function resetContentHeaders(response: Partial<ExResponse>) {
  * own body are skipped, because the body is this package's JSON, and so are those Node rejects.
  */
 function addErrorHeaders(response: Partial<ExResponse>, headers: object) {
-    // A response Express didn't create, such as a test double, may have no header methods.
-    if (!response.setHeader) return
     for (const [name, value] of Object.entries(headers) as Array<[string, unknown]>) {
         if (bodyHeaders.has(name.toLowerCase())) continue
         if (typeof value === 'string' || typeof value === 'number' || Array.isArray(value)) {
             try {
-                response.setHeader(name, value as string | number | string[])
+                response.setHeader?.(name, value as string | number | string[])
             } catch {
                 // An invalid name or value, such as one with a line break. The error itself matters
                 // more: throwing here would send Express's HTML page instead.
@@ -132,45 +129,35 @@ const bodyHeaders: ReadonlySet<string> = new Set([
     'transfer-encoding'
 ])
 
-/**
- * Like `describeError`, but a thrown value that breaks it, such as an object whose `name` getter
- * throws, still gets a 500 instead of crashing the error handling.
- */
-function describeErrorSafely(error: unknown, req: ExRequest | undefined): ErrorReply {
-    try {
-        return describeError(error, req)
-    } catch {
-        return unexpectedErrorReply(error)
-    }
-}
-
 /** Decides the response for a thrown value, in the order `errorApiResponse` documents. */
 function describeError(error: unknown, req: ExRequest | undefined): ErrorReply {
-    if (error instanceof ApiError) return describeApiError(error)
-    if (isZodError(error)) {
-        return {
-            status: 400,
-            code: 'validation_failed',
-            // Sent only without field errors, which have the first one as the message.
-            message: error.issues.length === 0 ? 'Validation failed.' : undefined,
-            errors: groupFieldErrors(
-                error.issues.map((issue) => [fieldKey(issue.path), issue.message])
-            )
+    try {
+        if (error instanceof ApiError) return describeApiError(error)
+        if (isZodError(error)) {
+            return {
+                status: 400,
+                code: 'validation_failed',
+                // Sent only without field errors, which have the first one as the message.
+                message: error.issues.length === 0 ? 'Validation failed.' : undefined,
+                errors: groupFieldErrors(
+                    error.issues.map((issue) => [fieldKey(issue.path), issue.message])
+                )
+            }
         }
-    }
-    if (isClientHttpError(error)) {
-        // An error that isn't safe to show, such as a missing file from res.sendFile, whose
-        // message has its path on the server, gets its status text: "Not Found".
-        return {
-            status: error.status,
-            message: error.expose === false ? STATUS_CODES[error.status] : error.message,
-            headers: isObject(error.headers) ? error.headers : undefined
+        if (isClientHttpError(error)) {
+            // An error that isn't safe to show, such as a missing file from res.sendFile, whose
+            // message has its path on the server, gets its status text: "Not Found".
+            return {
+                status: error.status,
+                message: error.expose === false ? STATUS_CODES[error.status] : error.message,
+                headers: isObject(error.headers) ? error.headers : undefined
+            }
         }
+        const mapped = mapError(error, req)
+        if (mapped) return describeApiError(mapped)
+    } catch {
+        // A thrown value that can't be read, such as one whose `name` getter throws, is a 500 too.
     }
-
-    const mapped = mapError(error, req)
-    if (mapped) return describeApiError(mapped)
-
     return unexpectedErrorReply(error)
 }
 
@@ -228,13 +215,11 @@ export function reportServerError(error: unknown, req: ExRequest | undefined) {
         .catch((loggerError: unknown) => {
             if (!logger) return
             // A broken logger must not hide the error it was given, or its own failure.
-            try {
-                console.error(loggable)
-                console.error('@qnx/response: onServerError failed:', loggerError)
-            } catch {
-                // Nothing is left to report to.
-            }
+            console.error(loggable)
+            console.error('@qnx/response: onServerError failed:', loggerError)
         })
+        // Nothing is left to report to.
+        .catch(() => undefined)
 }
 
 /**

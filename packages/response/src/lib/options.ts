@@ -44,39 +44,20 @@ export interface ResponseOptions {
     serverErrorMessage?: string
 }
 
-interface CurrentOptions {
-    exposeServerError: boolean
-    onServerError: ServerErrorHandler | null
-    mapError: ErrorMapper | null
-    serverErrorMessage: string
-}
-
-const defaults: CurrentOptions = {
+/**
+ * The current options. Internal: index.ts doesn't export it.
+ *
+ * They're kept on a global, so an app that loads both the ESM and the CommonJS build (an ESM app
+ * with a CommonJS helper or dependency) has one set. Otherwise errors from handlers of the other
+ * build would skip its `onServerError`.
+ */
+const shared = globalThis as { [key: symbol]: Required<ResponseOptions> | undefined }
+export const responseOptions = (shared[Symbol.for('@qnx/response.options')] ??= {
     exposeServerError: false,
     onServerError: null,
     mapError: null,
     serverErrorMessage: 'Something went wrong. Please try again.'
-}
-
-/**
- * The current options. Internal: index.ts doesn't export it.
- *
- * They're kept on a global, so every copy of this package in a process shares them. An app that
- * loads both the ESM and the CommonJS build (an ESM app with a CommonJS helper or dependency)
- * otherwise has two sets, and errors from handlers of the other copy skip its `onServerError`.
- */
-export const responseOptions: CurrentOptions = sharedOptions()
-
-function sharedOptions(): CurrentOptions {
-    const key = Symbol.for('@qnx/response.options')
-    const global = globalThis as Record<symbol, Partial<CurrentOptions> | undefined>
-    const shared = (global[key] ??= {})
-    // A copy of another version may have created it without an option this one has.
-    for (const name of Object.keys(defaults) as Array<keyof CurrentOptions>) {
-        if (!(name in shared)) Object.assign(shared, { [name]: defaults[name] })
-    }
-    return shared as CurrentOptions
-}
+})
 
 /**
  * Changes the options for every response this package sends. Call it once at startup.
@@ -98,17 +79,8 @@ export function setResponseOptions(options: ResponseOptions) {
     assertOption(options, 'mapError', 'a function or null', isFunctionOrNull)
     assertOption(options, 'serverErrorMessage', 'a string', (v) => typeof v === 'string')
 
-    if (options.exposeServerError !== undefined) {
-        responseOptions.exposeServerError = options.exposeServerError
-    }
-    if (options.onServerError !== undefined) {
-        responseOptions.onServerError = options.onServerError
-    }
-    if (options.mapError !== undefined) {
-        responseOptions.mapError = options.mapError
-    }
-    if (options.serverErrorMessage !== undefined) {
-        responseOptions.serverErrorMessage = options.serverErrorMessage
+    for (const name of Object.keys(responseOptions) as Array<keyof ResponseOptions>) {
+        if (options[name] !== undefined) Object.assign(responseOptions, { [name]: options[name] })
     }
 }
 

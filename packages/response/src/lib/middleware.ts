@@ -1,7 +1,6 @@
 import { NotFoundError } from '@qnx/errors'
 import type { ErrorRequestHandler, RequestHandler } from 'express'
 import { errorApiResponse } from './errorResponse'
-import { withoutStack } from './fieldErrors'
 
 /**
  * Express error middleware that sends errors the same way `apiHandler` does: for
@@ -20,9 +19,5 @@ export const apiErrorHandler: ErrorRequestHandler = (error, _req, res, _next) =>
  * routes and before `apiErrorHandler`: `app.use(notFoundHandler)`.
  */
 export const notFoundHandler: RequestHandler = (_req, res) => {
-    // Its stack would always point here, and every unmatched request (bots, scanners) pays for it.
-    errorApiResponse(
-        res,
-        withoutStack(() => new NotFoundError('Route not found.'))
-    )
+    errorApiResponse(res, new NotFoundError('Route not found.'))
 }

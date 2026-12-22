@@ -1,6 +1,6 @@
 import { ValidationError } from '@qnx/errors'
 import type { Request as ExRequest } from 'express'
-import { fieldKey, groupFieldErrors, withoutStack } from './fieldErrors'
+import { fieldKey, groupFieldErrors } from './fieldErrors'
 import type { PathSegment } from './fieldErrors'
 
 /**
@@ -57,20 +57,6 @@ export type ValidatedRequest<
 
 const requestParts: readonly RequestPart[] = ['params', 'query', 'body']
 
-function isRequestPart(key: string): key is RequestPart {
-    return (requestParts as readonly string[]).includes(key)
-}
-
-function isStandardSchema(value: unknown): value is StandardSchemaV1 {
-    if ((typeof value !== 'object' && typeof value !== 'function') || value === null) return false
-    const standard: unknown = (value as { '~standard'?: unknown })['~standard']
-    return (
-        typeof standard === 'object' &&
-        standard !== null &&
-        typeof (standard as { validate?: unknown }).validate === 'function'
-    )
-}
-
 /**
  * Checks the schemas when the route is registered, so a mistake fails at startup instead of on
  * every request: a key other than `body`, `query` and `params` (which would skip validation
@@ -81,7 +67,7 @@ function isStandardSchema(value: unknown): value is StandardSchemaV1 {
  */
 export function assertRequestSchemas(caller: string, schemas: RequestSchemas) {
     for (const [part, schema] of Object.entries(schemas)) {
-        if (!isRequestPart(part)) {
+        if (!requestParts.some((known) => known === part)) {
             throw new TypeError(`${caller} validates only body, query and params, not "${part}".`)
         }
         if (schema === undefined) {
@@ -89,52 +75,12 @@ export function assertRequestSchemas(caller: string, schemas: RequestSchemas) {
                 `The ${part} schema is undefined. Check for a circular import, or leave out "${part}" if it needs no validation.`
             )
         }
-        if (!isStandardSchema(schema)) {
+        if (typeof schema?.['~standard']?.validate !== 'function') {
             throw new TypeError(
                 `The ${part} schema isn't a Standard Schema. Use zod 3.24 or later, valibot, ArkType or another Standard Schema library.`
             )
         }
     }
-}
-
-/**
- * Runs a schema without collecting stack traces. zod creates an Error for every failed
- * validation, and its stack, which is never used here, is most of the cost of rejecting a request.
- * If the schema itself throws or rejects, such as a bug in a refinement or a lost database
- * connection in an async check, it runs again with stack traces, so that error reaches your logs
- * with its stack. Failed validation is a result, not an error, so it never runs twice.
- */
-function validateWithoutStack(
-    schema: StandardSchemaV1,
-    value: unknown
-): StandardSchemaResult<unknown> | Promise<StandardSchemaResult<unknown>> {
-    const validate = schema['~standard'].validate
-    let result: ReturnType<typeof validate>
-    try {
-        result = withoutStack(() => validate(value))
-    } catch {
-        return toNativePromise(validate(value))
-    }
-    // zod retries a schema that threw as an async one, so the error can also arrive as a rejection.
-    return isThenable(result)
-        ? Promise.resolve(result).catch(() => toNativePromise(validate(value)))
-        : result
-}
-
-/**
- * Any thenable as a native Promise, so a result from another realm or a promise library is
- * awaited rather than read as a result without `value`.
- */
-function toNativePromise<R>(result: R | PromiseLike<R>): R | Promise<R> {
-    return isThenable(result) ? Promise.resolve(result) : result
-}
-
-function isThenable<R>(value: R | PromiseLike<R>): value is PromiseLike<R> {
-    return (
-        typeof value === 'object' &&
-        value !== null &&
-        typeof (value as { then?: unknown }).then === 'function'
-    )
 }
 
 /**
@@ -151,9 +97,7 @@ export async function validateRequest(req: ExRequest, schemas: RequestSchemas): 
     for (const part of requestParts) {
         const schema = schemas[part]
         if (!schema) continue
-        const pending = validateWithoutStack(schema, req[part])
-        // Most schemas validate synchronously; awaiting only a promise saves a microtask per part.
-        const result = pending instanceof Promise ? await pending : pending
+        const result = await schema['~standard'].validate(req[part])
         if (!result.issues) {
             values[part] = result.value
             continue
@@ -166,8 +110,7 @@ export async function validateRequest(req: ExRequest, schemas: RequestSchemas): 
     }
 
     if (failures.length > 0) {
-        const errors = groupFieldErrors(failures)
-        throw withoutStack(() => new ValidationError('Validation failed', { errors }))
+        throw new ValidationError('Validation failed', { errors: groupFieldErrors(failures) })
     }
 
     // The schemas' output types reach your function through ValidatedRequest; Express's own

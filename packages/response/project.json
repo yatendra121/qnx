@@ -17,8 +17,7 @@
             "forwardAllArgs": true
           }
         ],
-        "cwd": "packages/response",
-        "outputPath": "packages/response/dist"
+        "cwd": "packages/response"
       }
     },
     "publish": {
@@ -32,20 +31,6 @@
       "outputs": ["{workspaceRoot}/coverage/packages/response"],
       "options": {
         "command": "vitest run",
-        "cwd": "packages/response",
-        "passWithNoTests": false,
-        "coverage.reportsDirectory": "../../coverage/packages/response"
-      }
-    },
-    "vitest": {
-      "executor": "nx:run-commands",
-      "options": {
-        "commands": [
-          {
-            "command": "pnpm test",
-            "forwardAllArgs": true
-          }
-        ],
         "cwd": "packages/response"
       }
     },

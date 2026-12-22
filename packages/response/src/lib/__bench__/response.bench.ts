@@ -80,7 +80,6 @@ test('send an error response', async ({ bench }) => {
         bench('unexpected Error (500)', () => {
             errorApiResponse(res, new Error('boom'))
         }),
-        // Created without a stack trace, like the ValidationError for an invalid request.
         bench('notFoundHandler (404)', () => {
             notFoundHandler(req, res, next)
         })

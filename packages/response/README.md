@@ -1008,24 +1008,7 @@ initializeApiResponse().setErrors({ email: 'Email is already registered.' }).sen
 
 ### Error Classes
 
-Throw these inside `apiHandler` — the handler catches them and sends the formatted response automatically.
-
-| Class | Use case |
-| ----- | -------- |
-| `BadRequestError(message?, options?)` | The request can't be used, but not because of one field — 400, `errorCode: "bad_request"` |
-| `InvalidValueError(message, { key })` | Single field validation error — 400, `errorCode: "validation_failed"` |
-| `ValidationError(message, { errors })` | Multiple field errors — 400, `errorCode: "validation_failed"` |
-| `UnauthenticatedUserError(message?, options?)` | The user isn't signed in — responds `401 { message, error, errorCode: "unauthenticated" }` |
-| `ForbiddenError(message?, options?)` | Signed in, but not allowed — 403, `errorCode: "forbidden"` |
-| `NotFoundError(message?, options?)` | The resource doesn't exist — 404, `errorCode: "not_found"` |
-| `ConflictError(message?, options?)` | Conflicts with existing data, such as a duplicate email — 409, `errorCode: "conflict"` |
-| `TooManyRequestsError(message?, options?)` | Rate limited — 429, `errorCode: "too_many_requests"` |
-| `ApiError(message, { status, ...options })` | Any other HTTP status — e.g. `throw new ApiError('This account is locked.', { status: 423 })` responds `423 { message, error, errorCode: "locked" }`. Extend it for your own errors |
-| `ServerError(message?, options?)` | A 500 with a message that's safe to show — responds `500 { message, error, errorCode: "server_error" }`, with no stack trace, and is passed to `onServerError` |
-
-`options` is `{ errors?, code?, cause? }` for every class.
-
-All of these are imported from `@qnx/errors`. See [how thrown errors become responses](#how-thrown-errors-become-responses) for the exact bodies.
+Import them from `@qnx/errors` and throw them inside `apiHandler`. See [Throw errors](#throw-errors) for each class with its status, default message and `errorCode`, [Create your own errors](#create-your-own-errors) for other statuses, and [how thrown errors become responses](#how-thrown-errors-become-responses) for the exact bodies.
 
 ### `errorApiResponse(res, error)`
 
@@ -1050,10 +1033,7 @@ const requireRole = (role: 'admin' | 'member'): RequestHandler => (req, res, nex
 
 The package adds well under a microsecond to a successful request: returning data or an `ApiResponse` costs about 0.5 µs, before Express writes it.
 
-Most of the cost of an error response is the JavaScript engine collecting the error's stack trace, about 4 µs. That's worth paying for errors you throw, because the stack shows where they came from. For errors the package creates and answers itself, which nobody needs a stack for, it skips it:
-
-- **Invalid requests:** your schemas run without stack traces. zod creates an error for every failed check, and its stack was most of the cost of rejecting a request. If a schema itself throws, such as a bug in a refinement, it runs again with stack traces so your logs get the full stack.
-- **The `ValidationError` for an invalid request, and `notFoundHandler`'s 404:** created without a stack trace.
+An error response costs 5 to 10 µs, mostly for the JavaScript engine to collect the error's stack trace, which shows in your logs where it came from.
 
 Run the benchmarks with `pnpm bench` in `packages/response` and `packages/errors`.
 

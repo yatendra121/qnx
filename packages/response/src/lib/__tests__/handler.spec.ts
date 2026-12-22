@@ -866,6 +866,26 @@ describe('apiHandler with responses sent later: sendFile, download and render', 
             })
         })
 
+        it('waits for a render callback that sends the response later', async () => {
+            const app = createApp()
+            app.engine('txt', (_path, _options, done) => {
+                done(null, '<p>Report</p>')
+            })
+            app.get(
+                '/',
+                apiHandler((_req, res) => {
+                    res.render(file, (_error, html) => {
+                        setTimeout(() => res.send(html), 5)
+                    })
+                })
+            )
+
+            const response = await request(app).get('/')
+
+            expect(response.status).toBe(200)
+            expect(response.text).toBe('<p>Report</p>')
+        })
+
         it('sends what is returned after a call that threw', async () => {
             const app = createApp()
             app.get(
@@ -1000,27 +1020,6 @@ describe('apiHandler with responses sent later: sendFile, download and render', 
             expect(response.body.errorCode).toBe('server_error')
             await vi.waitFor(() => expect(onServerError).toHaveBeenCalledOnce())
             expect(onServerError.mock.calls[0]?.[0].message).toContain('return response.json()')
-        })
-
-        it('closes a returned web stream, unless something is reading it', async () => {
-            setResponseOptions({ onServerError: () => undefined })
-            const cancel = vi.fn()
-            const locked = new ReadableStream({ cancel })
-            locked.getReader()
-            const app = createApp()
-            app.get(
-                '/open',
-                apiHandler(() => new Response(new ReadableStream({ cancel })))
-            )
-            app.get(
-                '/locked',
-                apiHandler(() => locked)
-            )
-
-            expect((await request(app).get('/open')).status).toBe(500)
-            expect(cancel).toHaveBeenCalledOnce()
-            expect((await request(app).get('/locked')).status).toBe(500)
-            expect(cancel).toHaveBeenCalledOnce()
         })
 
         it('handles a returned error like a thrown one', async () => {

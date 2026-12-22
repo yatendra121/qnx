@@ -83,9 +83,8 @@ export function apiHandler(
     maybeFunc?: ExecuteFun<ExRequest>
 ): AsyncHandler {
     const { schemas, func } = readArguments('apiHandler', schemasOrFunc, maybeFunc)
-    if (!schemas) return toAsyncHandler(func)
     return toAsyncHandler(async (req, res, next) => {
-        await validateRequest(req, schemas)
+        if (schemas) await validateRequest(req, schemas)
         return func(req, res, next)
     })
 }
@@ -132,17 +131,10 @@ export function createHandler<R>(options: {
     }
     const { context } = options
 
-    function contextHandler<T extends ExRequest = ExRequest>(
-        func: ContextExecuteFun<T, Awaited<R>>
-    ): AsyncHandler
-    function contextHandler<S extends RequestSchemas, T extends ExRequest = ExRequest>(
-        schemas: S,
-        func: ContextExecuteFun<ValidatedRequest<S, T>, Awaited<R>>
-    ): AsyncHandler
-    function contextHandler(
+    const contextHandler = (
         schemasOrFunc: RequestSchemas | ContextExecuteFun<ExRequest, Awaited<R>>,
         maybeFunc?: ContextExecuteFun<ExRequest, Awaited<R>>
-    ): AsyncHandler {
+    ): AsyncHandler => {
         const { schemas, func } = readArguments(
             'A handler from createHandler',
             schemasOrFunc,
@@ -154,7 +146,7 @@ export function createHandler<R>(options: {
             return func(req, ctx, res, next)
         })
     }
-    return contextHandler
+    return contextHandler as ContextHandler<Awaited<R>>
 }
 
 /**
@@ -200,13 +192,13 @@ function toAsyncHandler(run: ExecuteFun<ExRequest>): AsyncHandler {
         }
 
         try {
-            const deferred = watchDeferredResponse(res)
+            const late = trackLateResponse(res)
             const result = await run(req, res, onceNext)
             // A file or view is still being sent: it owns the response, as `res` itself would.
-            if (deferred.pending > 0 || (result === undefined && deferred.called)) return
+            if (late.pending > 0 || (late.called && result === undefined)) return
             // Express sets req.route only for route handlers, so an `app.use` middleware that
             // returns nothing continues the chain instead of answering 204.
-            if (result === undefined && req.route === undefined && !nextCalled) {
+            if (result === undefined && req.route === undefined) {
                 if (!res.headersSent) onceNext()
                 return
             }
@@ -231,61 +223,40 @@ function toAsyncHandler(run: ExecuteFun<ExRequest>): AsyncHandler {
 }
 
 /**
- * Express methods that send the response later, after reading a file or rendering a view, and
- * return undefined. A function that calls one returns nothing, but must not get a 204 (or, as
+ * Tracks the function's calls to the Express methods that send the response later, after reading a
+ * file or rendering a view, and return undefined. Without it, the function would get a 204 (or, as
  * middleware, `next()`) before the file or view is sent.
+ *
+ * - `called`: it called one, so returning nothing doesn't mean 204.
+ * - `pending`: calls that own the response, so even a returned value isn't sent. A call with a
+ *   callback stops owning it when the callback runs: the function may then return something else,
+ *   such as a default for a missing file.
  */
-const deferredMethods = ['sendFile', 'download', 'render'] as const
-
-/** The calls a function made to `deferredMethods`. */
-interface DeferredResponse {
-    /** Whether it called one that didn't throw. */
-    called: boolean
-    /**
-     * How many calls may still send the response. A call with a callback is settled when the
-     * callback runs: the function may then return something else, such as a default for a missing
-     * file. A call without one never is, because Express itself sends the file, view or error.
-     */
-    pending: number
-}
-
-/**
- * Notes the function's calls to `res.sendFile`, `res.download` and `res.render`, by wrapping
- * them on this response only.
- */
-function watchDeferredResponse(res: ExResponse): DeferredResponse {
-    const deferred: DeferredResponse = { called: false, pending: 0 }
-    for (const name of deferredMethods) {
+function trackLateResponse(res: ExResponse) {
+    const late = { called: false, pending: 0 }
+    const methods = res as unknown as Record<string, ((...args: unknown[]) => unknown) | undefined>
+    for (const name of ['sendFile', 'download', 'render']) {
+        const original = methods[name]
         // A response Express didn't create, such as a test double, may not have them.
-        const original: unknown = res[name]
-        if (typeof original !== 'function') continue
-        Object.defineProperty(res, name, {
-            value(this: ExResponse, ...args: unknown[]) {
-                const settling = args.map((arg) =>
-                    typeof arg === 'function'
-                        ? function (this: unknown, ...results: unknown[]): unknown {
-                              deferred.pending--
-                              return arg.apply(this, results)
-                          }
-                        : arg
-                )
-                deferred.pending++
-                try {
-                    const result: unknown = original.apply(this, settling)
-                    deferred.called = true
-                    return result
-                } catch (error: unknown) {
-                    // Such as a relative path: nothing will be sent.
-                    deferred.pending--
-                    throw error
-                }
-            },
-            writable: true,
-            enumerable: false,
-            configurable: true
-        })
+        if (!original) continue
+        methods[name] = (...args) => {
+            const result = original.apply(
+                res,
+                args.map((arg) => {
+                    if (typeof arg !== 'function') return arg
+                    return (...results: unknown[]): unknown => {
+                        late.pending--
+                        return arg(...results)
+                    }
+                })
+            )
+            // Not reached when it throws, such as for a relative path: then nothing will be sent.
+            late.pending++
+            late.called = true
+            return result
+        }
     }
-    return deferred
+    return late
 }
 
 /**
@@ -314,41 +285,31 @@ function sendResult(res: ExResponse, result: unknown, nextCalled: boolean) {
         result.send(res)
         return
     }
-    if (isStream(result)) {
-        // Nothing will read it, so close what it holds open, such as a file.
+    if (isUnreadBody(result)) {
+        // Nothing will read it, so close what a Node.js stream holds open, such as a file.
         result.destroy?.()
         throw new TypeError(
-            'The handler returned a stream, which can\'t be sent as data. Use "return stream.pipe(res)".'
-        )
-    }
-    if (isWebBody(result)) {
-        const stream = result.body ?? result
-        // Rejects when something is already reading it, which then closes it.
-        stream.cancel?.().catch(() => undefined)
-        throw new TypeError(
-            'The handler returned a fetch Response, a Blob or a web stream, which can\'t be sent as data. Return its content, such as "return response.json()", or use "return Readable.fromWeb(stream).pipe(res)".'
+            'The handler returned a stream, fetch Response or Blob, which can\'t be sent as data. Use "return stream.pipe(res)", or return its content, such as "return response.json()".'
         )
     }
     ApiResponse.getInstance().setData(result).send(res)
 }
 
 /**
- * A Node.js stream. As JSON it would be its internal state, such as a file's path on the server,
- * instead of its content.
+ * A Node.js stream, web stream, fetch Response or Blob. As JSON it would be `{}` or its internal
+ * state, such as a file's path on the server, instead of its content.
  */
-function isStream(value: unknown): value is { destroy?: () => unknown } {
+function isUnreadBody(value: unknown): value is { destroy?: () => unknown } {
     if (typeof value !== 'object' || value === null) return false
-    const { pipe, on } = value as { pipe?: unknown; on?: unknown }
-    return typeof pipe === 'function' && typeof on === 'function'
-}
-
-interface WebStream {
-    cancel?: () => Promise<void>
-}
-
-/** A fetch Response, a Blob or a web ReadableStream. As JSON each is `{}`, without its content. */
-function isWebBody(value: unknown): value is WebStream & { body?: WebStream | null } {
-    if (typeof value !== 'object' || value === null) return false
-    const { arrayBuffer, getReader } = value as { arrayBuffer?: unknown; getReader?: unknown }
-    return typeof arrayBuffer === 'function' || typeof getReader === 'function'
+    const body = value as {
+        pipe?: unknown
+        on?: unknown
+        getReader?: unknown
+        arrayBuffer?: unknown
+    }
+    return (
+        (typeof body.pipe === 'function' && typeof body.on === 'function') ||
+        typeof body.getReader === 'function' ||
+        typeof body.arrayBuffer === 'function'
+    )
 }

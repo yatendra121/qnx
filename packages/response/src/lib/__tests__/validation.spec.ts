@@ -134,15 +134,6 @@ describe('apiHandler with schemas', () => {
         })
     })
 
-    it('sends field errors without collecting a stack trace for them', async () => {
-        const limit = Error.stackTraceLimit
-        const app = appWith(apiHandler({ body }, async () => 1))
-        const response = await request(app).post('/items/1').send({ name: 1 })
-        expect(response.status).toBe(400)
-        expect(response.body.errorCode).toBe('validation_failed')
-        expect(Error.stackTraceLimit).toBe(limit)
-    })
-
     it('reports an error thrown by a schema with its full stack', async () => {
         const thrown: Error[] = []
         setResponseOptions({ onServerError: (error) => void thrown.push(error) })
@@ -178,8 +169,7 @@ describe('apiHandler with schemas', () => {
         expect(response.status).toBe(500)
         expect(handler).not.toHaveBeenCalled()
         expect(onServerError.mock.calls[0][0]).toBe(outage)
-        // It runs once more with stack traces on, so the reported error has its stack.
-        expect(validate).toHaveBeenCalledTimes(2)
+        expect(validate).toHaveBeenCalledOnce()
     })
 
     it('keeps field names from request data, such as "__proto__", as plain fields', async () => {

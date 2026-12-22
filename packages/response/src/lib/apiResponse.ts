@@ -73,14 +73,18 @@ export class ApiResponse<T = unknown> {
      * check.
      */
     static [Symbol.hasInstance](value: unknown): boolean {
-        if (this !== ApiResponse) return Function.prototype[Symbol.hasInstance].call(this, value)
-        return typeof value === 'object' && value !== null && brand in value
+        return this === ApiResponse
+            ? brand in Object(value)
+            : Function.prototype[Symbol.hasInstance].call(this, value)
     }
 
     /** Unset until `setStatusCode`: then `send` uses the status set on `res`, 400 or 200. */
     #statusCode: number | undefined
-    /** A Map, so a `"__proto__"` field from parsed JSON is kept as a field, not a prototype. */
-    #additionalData = new Map<string, unknown>()
+    /**
+     * Only ever spread, never assigned to: a spread keeps a `"__proto__"` field from parsed JSON as
+     * a field, where assigning it would set the prototype.
+     */
+    #additionalData: Record<string, unknown> = {}
 
     protected data?: T
     protected errorCode?: string
@@ -177,7 +181,7 @@ export class ApiResponse<T = unknown> {
                 )
             }
         }
-        for (const [key, value] of Object.entries(data)) this.#additionalData.set(key, value)
+        this.#additionalData = { ...this.#additionalData, ...data }
         return this
     }
 
@@ -217,17 +221,7 @@ export class ApiResponse<T = unknown> {
             const value = this[key as keyof this]
             if (value !== undefined && !standardFields.has(key)) body[key] = value
         }
-        for (const [key, value] of this.#additionalData) {
-            // Defined rather than assigned: assigning "__proto__" would set the body's prototype
-            // and drop the field.
-            Object.defineProperty(body, key, {
-                value,
-                writable: true,
-                enumerable: true,
-                configurable: true
-            })
-        }
-        return response.status(status).json(body)
+        return response.status(status).json({ ...body, ...this.#additionalData })
     }
 }
 
@@ -236,10 +230,8 @@ export class ApiResponse<T = unknown> {
  * starts with, for one below `min`, and for one that can't be sent, such as a test double's.
  */
 function statusSetOn(response: ExResponse, min: number): number | undefined {
-    const status: unknown = response.statusCode
-    return typeof status === 'number' && Number.isInteger(status) && status >= min && status <= 599
-        ? status
-        : undefined
+    const status = response.statusCode
+    return Number.isInteger(status) && status >= min && status <= 599 ? status : undefined
 }
 
 /**
@@ -247,37 +239,22 @@ function statusSetOn(response: ExResponse, min: number): number | undefined {
  * `'payload_too_large'`, 422 is `'unprocessable_entity'`.
  */
 function codeForStatus(status: number): string {
-    let code = statusCodes.get(status)
-    if (code === undefined) {
-        const text = STATUS_CODES[status] ?? `http ${status}`
-        code = text
-            .toLowerCase()
-            .replace(/[^a-z0-9]+/g, '_')
-            .replace(/^_|_$/g, '')
-        statusCodes.set(status, code)
-    }
-    return code
+    return (STATUS_CODES[status] ?? `http ${status}`)
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_|_$/g, '')
 }
-
-/** `codeForStatus` results. At most 400 entries, one per status from 200 to 599. */
-const statusCodes = new Map<number, string>()
 
 /**
  * `{ email: 'Required.' }` becomes `{ email: ['Required.'] }`. Field errors that are already
- * lists, the usual case, are kept as they are, without a copy.
+ * lists are kept as they are, without a copy.
  */
-function isListPerField(errors: FieldErrors): errors is ApiResponseErrors {
-    return Object.values(errors).every((value) => typeof value !== 'string')
-}
-
 function toListPerField(errors: FieldErrors): ApiResponseErrors {
-    if (isListPerField(errors)) return errors
+    const entries = Object.entries(errors)
+    if (entries.every(([, value]) => typeof value !== 'string')) return errors as ApiResponseErrors
     // fromEntries makes a field named "__proto__" an own property instead of the prototype.
     return Object.fromEntries(
-        Object.entries(errors).map(([field, value]) => [
-            field,
-            typeof value === 'string' ? [value] : value
-        ])
+        entries.map(([field, value]) => [field, typeof value === 'string' ? [value] : value])
     )
 }
 

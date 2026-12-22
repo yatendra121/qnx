@@ -9,8 +9,6 @@ export type PathSegment = PropertyKey | { readonly key: PropertyKey }
  */
 export function fieldKey(path: ReadonlyArray<PathSegment> | undefined, rootKey = ''): string {
     if (!path?.length) return rootKey
-    // Most fields are top-level: skip building and joining an array.
-    if (path.length === 1 && typeof path[0] === 'string') return path[0]
     // String() rather than join(), which throws on a symbol segment.
     return path
         .map((segment) => String(typeof segment === 'object' ? segment.key : segment))
@@ -29,30 +27,6 @@ export function groupFieldErrors(entries: Iterable<readonly [string, string]>): 
     }
     return Object.fromEntries(grouped)
 }
-
-/**
- * Creates an error without collecting a stack trace, which is most of the cost of creating one.
- * Only for errors this package creates and answers itself, such as a request that fails
- * validation: their stack would always point here, and 4xx errors are never logged.
- */
-export function withoutStack<E>(create: () => E): E {
-    if (!canSetStackLimit) return create()
-    const limit = Error.stackTraceLimit
-    Error.stackTraceLimit = 0
-    try {
-        return create()
-    } finally {
-        Error.stackTraceLimit = limit
-    }
-}
-
-/**
- * Whether `Error.stackTraceLimit` can be changed: false where it is missing (non-V8) or frozen
- * (e.g. SES lockdown). Checked once, because a plain assignment is about twice as fast as
- * Reflect.set, and would throw if it were frozen.
- */
-const canSetStackLimit =
-    Object.getOwnPropertyDescriptor(Error, 'stackTraceLimit')?.writable === true
 
 /** The first message of the first field, which an error response sends as `message`. */
 export function firstError(errors: ApiResponseErrors): string | undefined {
