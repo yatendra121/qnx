@@ -445,7 +445,7 @@ Create one with `initializeApiResponse()`, `ApiResponse.getInstance()` or `new A
 
 ## Upgrading from 0.x
 
-Upgrade `@qnx/response` and `@qnx/errors` together. [Breaking changes in 1.0](https://github.com/yatendra121/qnx/blob/main/BREAKING_CHANGES.md) lists every change and its replacement.
+Upgrade `@qnx/response` and `@qnx/errors` together. [Breaking changes in 1.0](https://github.com/yatendra121/qnx/blob/main/BREAKING_CHANGES.md) lists every change and its replacement. For what changed in each version, see the [release notes](https://github.com/yatendra121/qnx/releases).
 
 ## MCP server
 

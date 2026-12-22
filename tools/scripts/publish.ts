@@ -49,6 +49,9 @@ invariant(
     `Could not find "build.options.outputPath" of project "${name}". Is project.json configured  correctly?`
 )
 
+// npm includes a license file only from the package's own folder, and the license is at the root.
+copyFileSync('license', resolve(outputPath, 'license'))
+
 process.chdir(outputPath)
 
 function collectVersion(version) {
@@ -68,7 +71,7 @@ try {
     console.error(chalk.bold.red(`Error reading package.json file from library build output.`))
 }
 
-// A prerelease goes to its own dist-tag (`beta`), never to `latest`, unless a tag was passed.
+// A prerelease goes to its own dist-tag (`next`), never to `latest`, unless a tag was passed.
 const packageVersion = JSON.parse(readFileSync('package.json', 'utf8')).version
 if (!process.argv[4]) tag = distTag(packageVersion)
 

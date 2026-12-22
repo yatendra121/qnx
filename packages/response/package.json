@@ -49,8 +49,7 @@
     "bench": "vitest bench --run",
     "test:coverage": "vitest run --coverage",
     "lint:scripts": "eslint . --ext .ts",
-    "format:scripts": "prettier . --write",
-    "format": "npm run format:scripts"
+    "format": "prettier . '!README.md' --write"
   },
   "peerDependencies": {
     "@qnx/errors": "^1.0.0-0",
