@@ -1,15 +1,13 @@
 /**
- * This is a minimal script to publish your package to "npm".
- * This is meant to be used as-is or customize as you see fit.
+ * Publishes one package to npm, with the version in its package.json, which `nx release` sets.
  *
- * This script is executed on "dist/path/to/library" as "cwd" by default.
- *
- * You might need to authenticate with NPM before running this script.
+ * Usage: tsx tools/scripts/publish.ts <project> [dist-tag]
+ * Without a dist-tag, a prerelease goes to `next`, never to `latest`.
  */
 
 import { readCachedProjectGraph } from '@nx/devkit'
 import { execSync } from 'child_process'
-import { copyFileSync, readFileSync, writeFileSync } from 'fs'
+import { copyFileSync, readFileSync } from 'fs'
 import chalk from 'chalk'
 import { resolve } from 'path'
 import { distTag } from './dist-tag.mjs'
@@ -21,65 +19,26 @@ function invariant(condition, message) {
     }
 }
 
-// Executing publish script: node path/to/publish.ts {name} --version {version} --tag {tag}
-// Default "tag" to "next" so we won't publish the "latest" tag by accident.
-let [, , name, version, tag = 'latest'] = process.argv
+const [, , name, tag] = process.argv
 
-if (version == 'affected') version = ''
-
-// A simple SemVer validation to validate the version
-const validVersion = /^\d+\.\d+\.\d+(-\w+\.\d+)?/
-if (version)
-    invariant(
-        version && validVersion.test(version),
-        `No version provided or version did not match Semantic Versioning, expected: #.#.#-tag.# or #.#.#, got ${version}.`
-    )
-
-const graph = readCachedProjectGraph()
-const project = graph.nodes[name]
-
+const project = readCachedProjectGraph().nodes[name]
 invariant(
     project,
     `Could not find project "${name}" in the workspace. Is the project.json configured correctly?`
 )
 
-const outputPath = project.data?.targets?.build?.options?.cwd
+const packagePath = project.data?.targets?.build?.options?.cwd
 invariant(
-    outputPath,
-    `Could not find "build.options.outputPath" of project "${name}". Is project.json configured  correctly?`
+    packagePath,
+    `Could not find "build.options.cwd" of project "${name}". Is project.json configured correctly?`
 )
 
 // npm includes a license file only from the package's own folder, and the license is at the root.
-copyFileSync('license', resolve(outputPath, 'license'))
+copyFileSync('license', resolve(packagePath, 'license'))
 
-process.chdir(outputPath)
+process.chdir(packagePath)
 
-function collectVersion(version) {
-    const versionArray = version.split('.')
-    const lastIndex = versionArray.length - 1
-    versionArray[lastIndex] = (parseInt(versionArray[lastIndex]) + 1).toString()
-    return versionArray.join('.')
-}
-
-// Updating the version in "package.json" before publishing
-try {
-    //const json = JSON.parse(readFileSync(`../package.json`).toString())
-    //version = json.version = version || collectVersion(json.version)
-    //  writeFileSync(`../package.json`, JSON.stringify(json, null, 2))
-} catch (e) {
-    console.error(e.message)
-    console.error(chalk.bold.red(`Error reading package.json file from library build output.`))
-}
-
-// A prerelease goes to its own dist-tag (`next`), never to `latest`, unless a tag was passed.
-const packageVersion = JSON.parse(readFileSync('package.json', 'utf8')).version
-if (!process.argv[4]) tag = distTag(packageVersion)
-
-// Execute "npm publish" to publish
-let command = 'npm publish --access=public'
-
-execSync(`${command} --tag ${tag}`, {
-    stdio: 'inherit'
-})
+const { version } = JSON.parse(readFileSync('package.json', 'utf8'))
+execSync(`npm publish --access=public --tag ${tag ?? distTag(version)}`, { stdio: 'inherit' })
 
 console.log(chalk.bold.green(`${name} package published with version ${version}`))
