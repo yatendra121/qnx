@@ -220,11 +220,14 @@ function readArguments<Func extends (...args: never[]) => unknown>(
  * Whether the function may take `next`, its parameter at this position. `length` stops at the first
  * rest or default parameter and doesn't show `arguments`, so for those this looks at the source.
  * Otherwise a wrapper such as `(...args) => checkToken(...args)` would continue, and let the
- * request through, while the check is still running.
+ * request through, while the check is still running. The source of a bound function can't be read,
+ * so without visible parameters it may take `next` too: a method wrapped by a decorator does.
  */
 function mayTakeNext(func: (...args: never[]) => unknown, position: number): boolean {
-    const hidden = /^[^(=]*\([^(){}[\]]*(?:\.{3}|=)|\barguments\s*[)\][]/
-    return func.length >= position || hidden.test(String(func))
+    const hidden = /^[^(=]*\((?:[^(){}[\]]*=|[^()]*\.{3}[^(){}]*\))|\barguments\s*[)\][]/
+    const source = String(func)
+    const unreadable = func.length === 0 && source.includes('[native code]')
+    return func.length >= position || unreadable || hidden.test(source)
 }
 
 /**

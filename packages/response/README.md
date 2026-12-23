@@ -389,7 +389,7 @@ app.delete('/users/:id', requireAdmin, apiHandler({ params: userParams }, async 
 Without `next()`, middleware in a route sends a 204. In `app.use()` and `router.use()`:
 
 - A function with a `next` parameter must call it, or respond. Until then the request waits, so an authentication check can decide in a callback.
-- So must a function that may pass `next` on, such as `(...args) => checkToken(...args)`.
+- So must a function that may pass `next` on, such as `(...args) => checkToken(...args)`, or a bound function that declares no parameters.
 - Any other function, such as `(req) => { req.startedAt = Date.now() }`, continues when it returns nothing. If you use a tracing tool that wraps `next`, such as OpenTelemetry, call `next()` here too: behind a route that called `next()`, such as `app.all('*', auth)`, the function would send a 204 instead.
 
 In middleware without `apiHandler`, pass errors to `next`, and `apiErrorHandler` sends them:

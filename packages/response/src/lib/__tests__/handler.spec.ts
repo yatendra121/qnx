@@ -1413,6 +1413,24 @@ describe.each([
                 })
             ],
             [
+                'a wrapper with ({ query }, ...rest)',
+                apiHandler(({ query }, ...rest) => authenticate({ query } as Request, ...rest))
+            ],
+            // A bound function's source can't be read. A method wrapped by a decorator is one.
+            [
+                'a bound wrapper with (...args)',
+                apiHandler(
+                    ((...args: Parameters<RequestHandler>) => authenticate(...args)).bind(null)
+                )
+            ],
+            [
+                'a bound wrapper in createHandler',
+                withContext(
+                    ((...[req, , ...rest]: [Request, unknown, Response, NextFunction]) =>
+                        authenticate(req, ...rest)).bind(null)
+                )
+            ],
+            [
                 'a default value for next',
                 apiHandler((req, res, next = () => undefined) => authenticate(req, res, next))
             ],
@@ -1470,7 +1488,8 @@ describe.each([
         it.each([
             ['no parameters', () => undefined],
             ['a spread in its body', (req: Request) => void Math.max(...[req.url.length])],
-            ['a rest in a destructured parameter', ({ url, ...rest }: Request) => void [url, rest]]
+            ['a rest in a destructured parameter', ({ url, ...rest }: Request) => void [url, rest]],
+            ['a bound method', ((req: Request, res: Response) => void [req, res]).bind(null)]
         ])('continues for a function without next: %s', async (_label, func) => {
             const app = createExpress()
             app.use(apiHandler(func))
