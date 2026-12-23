@@ -25,12 +25,6 @@
         "command": "tsx tools/scripts/publish.ts crypto "
       }
     },
-    "clean": {
-      "executor": "nx:run-commands",
-      "options": {
-        "command": "npx tsx tools/scripts/clean.ts crypto "
-      }
-    },
     "test": {
       "executor": "nx:run-commands",
       "outputs": ["{workspaceRoot}/coverage/packages/crypto"],
