@@ -177,8 +177,11 @@ function describeError(error: unknown, req: ExRequest | undefined): ErrorReply {
 function describeApiError(error: ApiError): ErrorReply {
     const { status, errors, code } = error
     const fieldMessage = error instanceof ValidationError && errors ? firstError(errors) : undefined
+    // `status` is read-only, but `Object.assign(error, upstreamBody)` can still overwrite it. Sent
+    // as a 200, the error would tell the client that the request succeeded.
+    const isErrorStatus = Number.isInteger(status) && status >= 400 && status <= 599
     return {
-        status,
+        status: isErrorStatus ? status : 500,
         message: fieldMessage ?? error.message,
         errors,
         code

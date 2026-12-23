@@ -156,11 +156,7 @@ export class ApiResponse<T = unknown> {
      * @throws RangeError for any other status code, where it is set rather than when it is sent.
      */
     setStatusCode(statusCode: number) {
-        if (!Number.isInteger(statusCode) || statusCode < 200 || statusCode > 599) {
-            throw new RangeError(
-                `A response status code must be an integer from 200 to 599, not ${String(statusCode)}.`
-            )
-        }
+        assertStatusCode(statusCode)
         this.#statusCode = statusCode
         return this
     }
@@ -193,17 +189,24 @@ export class ApiResponse<T = unknown> {
      *
      * @param response - The Express response object to send the response with.
      * @returns The Express response.
+     * @throws RangeError when the status set by `res.status(...)` isn't from 200 to 599. Sent as a
+     * 200, it would tell the client that the request succeeded.
      */
     send(response: ExResponse): ExResponse {
         if (response.headersSent) return response
-        // An empty object, such as errors collected from a loop that found none, is no errors.
-        const errors = this.errors && Object.keys(this.errors).length > 0 ? this.errors : undefined
-        // Field errors are never sent as a success because of a status set earlier on `res`. One
-        // that can't be sent, such as 700 or a test double's undefined, is ignored.
-        const lowest = errors ? 400 : 200
-        const onRes = response.statusCode
-        const isUsable = Number.isInteger(onRes) && onRes >= lowest && onRes <= 599
-        const status = this.#statusCode ?? (isUsable ? onRes : lowest)
+        // An empty object, or only empty lists, such as from validators that found nothing, is no
+        // errors.
+        const hasErrors = Object.values(this.errors ?? {}).some((list) => list?.length !== 0)
+        const errors = hasErrors ? this.errors : undefined
+        let status = this.#statusCode
+        if (status === undefined) {
+            // Node also sends a status set as text, such as '404', which Express 4 lets through. A
+            // test double may have none.
+            const onRes = Number(response.statusCode ?? 200)
+            assertStatusCode(onRes)
+            // Field errors are never sent as a success because of a status set earlier on `res`.
+            status = errors ? Math.max(onRes, 400) : onRes
+        }
         // The standard fields always come in this order, whichever setter ran first: data,
         // message, error, errorCode, errors. Then setAdditional's.
         const body: Record<string, unknown> = {}
@@ -221,6 +224,14 @@ export class ApiResponse<T = unknown> {
         }
         if (errors) body.errors = errors
         return response.status(status).json({ ...body, ...this.#additionalData })
+    }
+}
+
+function assertStatusCode(statusCode: number) {
+    if (!Number.isInteger(statusCode) || statusCode < 200 || statusCode > 599) {
+        throw new RangeError(
+            `A response status code must be an integer from 200 to 599, not ${String(statusCode)}.`
+        )
     }
 }
 

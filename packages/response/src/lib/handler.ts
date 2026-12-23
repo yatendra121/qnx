@@ -64,13 +64,15 @@ export interface ContextHandler<Context> {
  *
  * Middleware calls `next()` to continue, as in plain Express; after it, nothing is sent, and an
  * error thrown is passed to `onServerError`. In middleware mounted with `app.use` or `router.use`,
- * returning nothing continues too, as in 0.x, unless the function has a `next` parameter: then the
- * request waits until it calls `next()` or responds, which it can do in a callback.
+ * returning nothing continues too, as in 0.x, unless the function has a `next` parameter, or may
+ * have one, as `(...args)` does: then the request waits until it calls `next()` or responds, which
+ * it can do in a callback.
  *
- * `res.sendFile`, `res.download` and `res.render` work as in plain Express. To send a stream, use
- * `await pipeline(stream, res)` from `node:stream/promises`: with `stream.pipe(res)`, an error in
- * the stream, such as a missing file, is an uncaught exception. A response sent later in a callback
- * needs a promise that waits for it, or the 204 is sent first and the callback's response throws.
+ * `res.sendFile`, `res.download`, `res.render` and `res.format` work as in plain Express. To send a
+ * stream, use `await pipeline(stream, res)` from `node:stream/promises`: with `stream.pipe(res)`, an
+ * error in the stream, such as a missing file, is an uncaught exception. A response sent later in a
+ * callback needs a promise that waits for it, or the 204 is sent first and the callback's response
+ * throws.
  *
  * Data is sent with the status set by `res.status(...)`, or 200. A returned Error is handled like
  * a thrown one.
@@ -113,10 +115,13 @@ export function apiHandler(
     maybeFunc?: ExecuteFun<ExRequest>
 ): AsyncHandler {
     const { schemas, func } = readArguments('apiHandler', schemasOrFunc, maybeFunc)
-    return toAsyncHandler(async (req, res, next) => {
-        if (schemas) await validateRequest(req, schemas)
-        return func(req, res, next)
-    }, func.length >= 3)
+    return toAsyncHandler(
+        async (req, res, next) => {
+            if (schemas) await validateRequest(req, schemas)
+            return func(req, res, next)
+        },
+        mayTakeNext(func, 3)
+    )
 }
 
 /**
@@ -170,11 +175,14 @@ export function createHandler<R>(options: {
             schemasOrFunc,
             maybeFunc
         )
-        return toAsyncHandler(async (req, res, next) => {
-            const ctx = await context(req)
-            if (schemas) await validateRequest(req, schemas)
-            return func(req, ctx, res, next)
-        }, func.length >= 4)
+        return toAsyncHandler(
+            async (req, res, next) => {
+                const ctx = await context(req)
+                if (schemas) await validateRequest(req, schemas)
+                return func(req, ctx, res, next)
+            },
+            mayTakeNext(func, 4)
+        )
     }
     return contextHandler as ContextHandler<Awaited<R>>
 }
@@ -209,10 +217,21 @@ function readArguments<Func extends (...args: never[]) => unknown>(
 }
 
 /**
+ * Whether the function may take `next`, its parameter at this position. `length` stops at the first
+ * rest or default parameter and doesn't show `arguments`, so for those this looks at the source.
+ * Otherwise a wrapper such as `(...args) => checkToken(...args)` would continue, and let the
+ * request through, while the check is still running.
+ */
+function mayTakeNext(func: (...args: never[]) => unknown, position: number): boolean {
+    const hidden = /^[^(=]*\([^(){}[\]]*(?:\.{3}|=)|\barguments\s*[)\][]/
+    return func.length >= position || hidden.test(String(func))
+}
+
+/**
  * The Express handler that sends what `run` returns, or an error response for what it throws.
  * `apiHandler` and `createHandler` differ only in what they run.
  *
- * @param takesNext - Whether the function declares a `next` parameter.
+ * @param takesNext - Whether the function may take `next`, and so decides when to continue.
  */
 function toAsyncHandler(run: ExecuteFun<ExRequest>, takesNext: boolean): AsyncHandler {
     return async (req, res, next) => {
@@ -270,9 +289,10 @@ function toAsyncHandler(run: ExecuteFun<ExRequest>, takesNext: boolean): AsyncHa
 }
 
 /**
- * Tracks the function's calls to the Express methods that send the response later, after reading a
- * file or rendering a view, and return undefined. Without it, the function would get a 204 (or, as
- * middleware, `next()`) before the file or view is sent.
+ * Tracks the function's calls to the Express methods that may respond later: after reading a file or
+ * rendering a view, or for `format`, in its callback or as a 406 that Express passes to the router's
+ * `next`. Without it, a function that returns nothing would get a 204 (or, as middleware, `next()`)
+ * before that response.
  *
  * - `called`: it called one, so returning nothing doesn't mean 204.
  * - `pending`: calls that own the response, so even a returned value isn't sent. A call with a
@@ -282,7 +302,8 @@ function toAsyncHandler(run: ExecuteFun<ExRequest>, takesNext: boolean): AsyncHa
 function trackLateResponse(res: ExResponse) {
     const late = { called: false, pending: 0 }
     const methods = res as unknown as Record<string, ((...args: unknown[]) => unknown) | undefined>
-    for (const name of ['sendFile', 'download', 'render']) {
+    // Express 4 also has `sendfile`, the old name of `sendFile`.
+    for (const name of ['sendFile', 'sendfile', 'download', 'render', 'format']) {
         const original = methods[name]
         // A response Express didn't create, such as a test double, may not have them.
         if (!original) continue
@@ -298,7 +319,8 @@ function trackLateResponse(res: ExResponse) {
                 })
             )
             // Not reached when it throws, such as for a relative path: then nothing will be sent.
-            late.pending++
+            // The callbacks of `format` may only choose what the function then returns.
+            if (name !== 'format') late.pending++
             late.called = true
             return result
         }

@@ -4,6 +4,7 @@ import type { Response } from 'express'
 import request from 'supertest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
+import * as zMini from 'zod/mini'
 import {
     ApiError,
     BadRequestError,
@@ -276,6 +277,9 @@ describe('body-parser errors', () => {
                     headers: {
                         'WWW-Authenticate': 'Basic',
                         'Content-Type': 'text/plain',
+                        'Content-Encoding': 'gzip',
+                        'Transfer-Encoding': 'chunked',
+                        'Retry-After': 30,
                         'X-Invalid': null
                     }
                 })
@@ -287,6 +291,9 @@ describe('body-parser errors', () => {
         expect(response.status).toBe(401)
         expect(response.headers['www-authenticate']).toBe('Basic')
         expect(response.headers['content-type']).toMatch(/^application\/json/)
+        expect(response.headers['retry-after']).toBe('30')
+        expect(response.headers).not.toHaveProperty('content-encoding')
+        expect(response.headers).not.toHaveProperty('transfer-encoding')
         expect(response.headers).not.toHaveProperty('x-invalid')
         expect(response.body.message).toBe('Sign in first.')
     })
@@ -484,7 +491,8 @@ describe('mapError', () => {
     })
 
     it('ignores a mapper result that is not an ApiError', async () => {
-        setResponseOptions({ mapError: (() => new Error('not an ApiError')) as never })
+        const notApiError = Object.assign(new Error('not an ApiError'), { status: 404 })
+        setResponseOptions({ mapError: (() => notApiError) as never })
         expect((await get(uniqueViolation)).status).toBe(500)
     })
 })
@@ -922,6 +930,39 @@ function errorApiResponseBody(error: unknown) {
 }
 
 describe('error edge cases', () => {
+    it('sends the 400 of a ZodError from zod/mini too, but not for any error with issues', async () => {
+        const invalid = await get(() => zMini.string().safeParse(1).error)
+        expect([invalid.status, invalid.body.errorCode]).toEqual([400, 'validation_failed'])
+
+        const other = Object.assign(new Error('Build failed.'), {
+            name: 'BuildError',
+            issues: [{ path: ['src/secret.ts'], message: 'Missing module.' }]
+        })
+        expect((await get(() => other)).status).toBe(500)
+    })
+
+    it.each([200, 700, 'failed'])(
+        'sends a 500, and logs the error, for an ApiError whose status was overwritten with %o',
+        async (status) => {
+            const onServerError = vi.fn()
+            setResponseOptions({ onServerError })
+            const declined = new ApiError('Card declined.', { status: 402 })
+            const upstream = { status }
+
+            const response = await get(() => Object.assign(declined, upstream))
+
+            expect([response.status, response.body]).toEqual([
+                500,
+                {
+                    message: 'Card declined.',
+                    error: 'Card declined.',
+                    errorCode: 'internal_server_error'
+                }
+            ])
+            expect(onServerError.mock.calls.map(([error]) => error)).toEqual([declined])
+        }
+    )
+
     it("sends JSON, not Express's HTML page, for an http error with a non-integer status", async () => {
         setResponseOptions({ onServerError: () => undefined })
         const app = express()
@@ -945,6 +986,17 @@ describe('error edge cases', () => {
         )
 
         expect(message).toBe('Name is required.')
+    })
+
+    it('sends a ValidationError with a field that is undefined, as JavaScript code may throw', () => {
+        const errors = { email: undefined, name: 'Name is required.' } as never
+
+        expect(errorApiResponseBody(new ValidationError('Validation failed', { errors }))).toEqual({
+            message: 'Name is required.',
+            error: 'Name is required.',
+            errorCode: 'validation_failed',
+            errors: { name: ['Name is required.'] }
+        })
     })
 
     it('gives a ZodError without issues a message', () => {

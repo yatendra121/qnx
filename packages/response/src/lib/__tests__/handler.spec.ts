@@ -1,10 +1,11 @@
 import { createReadStream, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { request as httpRequest } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import express from 'express'
 import express4 from 'express4'
-import type { NextFunction, Request, Response } from 'express'
+import type { NextFunction, Request, RequestHandler, Response } from 'express'
 import request from 'supertest'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
@@ -451,6 +452,11 @@ describe('apiHandler response lifecycle', () => {
                     'Content-Disposition': 'attachment; filename=report.csv',
                     'Cache-Control': 'public, max-age=3600',
                     ETag: '"v1"',
+                    'Last-Modified': 'Tue, 01 Dec 2026 00:00:00 GMT',
+                    Expires: 'Fri, 01 Jan 2027 00:00:00 GMT',
+                    'Content-Encoding': 'gzip',
+                    'Content-Language': 'de',
+                    'Content-Range': 'bytes 0-9/100',
                     'Access-Control-Allow-Origin': '*',
                     'Retry-After': '60'
                 })
@@ -462,13 +468,34 @@ describe('apiHandler response lifecycle', () => {
 
         expect(response.status).toBe(429)
         expect(response.headers['content-type']).toBe('application/json; charset=utf-8')
-        expect(response.headers['content-disposition']).toBeUndefined()
+        for (const header of [
+            'content-disposition',
+            'content-encoding',
+            'content-language',
+            'content-range',
+            'last-modified',
+            'expires'
+        ]) {
+            expect(response.headers).not.toHaveProperty(header)
+        }
         expect(response.headers.etag).not.toBe('"v1"')
         // An error must not be cached as long as the content would have been.
         expect(response.headers['cache-control']).toBe('no-store')
         // Headers that aren't about the content, such as CORS, are kept.
         expect(response.headers['access-control-allow-origin']).toBe('*')
         expect(response.headers['retry-after']).toBe('60')
+    })
+
+    it('leaves Cache-Control out of an error when the function set none', async () => {
+        const app = express()
+        app.get(
+            '/',
+            apiHandler(() => {
+                throw new NotFoundError()
+            })
+        )
+
+        expect((await request(app).get('/')).headers).not.toHaveProperty('cache-control')
     })
 
     it('reports an error thrown after the response was sent, whatever its status', async () => {
@@ -643,9 +670,11 @@ describe('asyncValidatorHandler, the deprecated name', () => {
 
 describe('apiHandler registration', () => {
     it('rejects a schema that is not a Standard Schema when the route is registered', () => {
-        expect(() => apiHandler({ body: {} as never }, async () => 1)).toThrow(
-            /body schema isn't a Standard Schema/
-        )
+        for (const body of [{}, null]) {
+            expect(() => apiHandler({ body: body as never }, async () => 1)).toThrow(
+                /body schema isn't a Standard Schema/
+            )
+        }
     })
 
     it('rejects a key other than body, query and params, which would skip validation', () => {
@@ -1184,9 +1213,10 @@ describe.each([
     }
 
     it.each([
+        [400, 'bad_request'],
         [401, 'unauthorized'],
-        [404, 'not_found'],
-        [503, 'service_unavailable']
+        [503, 'service_unavailable'],
+        [599, 'http_599']
     ])(
         'sends a status %s set with res.status as an error, not a 204',
         async (status, errorCode) => {
@@ -1195,6 +1225,86 @@ describe.each([
             expect([response.status, response.body]).toEqual([status, { errorCode }])
         }
     )
+
+    it('sends a status set as text, such as one from another API, as plain Express does', async () => {
+        const asText = '404' as unknown as number
+        const nothing = appWith((_req, res) => void (res.statusCode = asText))
+        const data = appWith((_req, res) => {
+            res.statusCode = asText
+            return { id: 1 }
+        })
+
+        const responses = [await request(nothing).get('/'), await request(data).get('/')]
+
+        expect(responses.map(({ status, body }) => [status, body])).toEqual([
+            [404, { errorCode: 'not_found' }],
+            [404, { data: { id: 1 }, errorCode: 'not_found' }]
+        ])
+    })
+
+    it.each([700, 150, 'invalid'])(
+        'sends a 500 for the status %o set on res, which no response can have, instead of a 200',
+        async (status) => {
+            const app = appWith((_req, res) => {
+                res.statusCode = status as number
+                return { id: 1 }
+            })
+
+            const response = await request(app).get('/')
+
+            expect([response.status, response.body.errorCode]).toEqual([500, 'server_error'])
+            expect(logged()).toEqual([expect.stringMatching(/must be an integer from 200 to 599/)])
+        }
+    )
+
+    it('does not respond while Express waits to send the 406 of res.format', async () => {
+        // Without apiErrorHandler, Express's own handler sends the 406 once the request has fully
+        // arrived. A 204 sent before that makes it throw outside of any request: the server stops.
+        const app = createExpress()
+        app.post(
+            '/',
+            apiHandler(async (_req, res) => {
+                res.format({ json: () => res.json({ id: 1 }) })
+                await sleep(1)
+            })
+        )
+        const server = app.listen(0)
+        const { port } = server.address() as { port: number }
+
+        const status = await new Promise((resolve, reject) => {
+            const upload = httpRequest({ port, method: 'POST', headers: { Accept: 'text/html' } })
+            upload.on('response', (response) => resolve(response.resume().statusCode))
+            upload.on('error', reject)
+            upload.write('first part')
+            setTimeout(() => upload.end('second part'), 20)
+        })
+        server.close()
+
+        expect(status).toBe(406)
+    })
+
+    it('sends the value returned after a res.format callback chose it', async () => {
+        const app = appWith((_req, res) => {
+            let view = 'full'
+            res.format({ json: () => (view = 'compact') })
+            return { view }
+        })
+
+        expect((await request(app).get('/')).body).toEqual({ data: { view: 'compact' } })
+    })
+
+    it('sends all of a large response when the function throws after it', async () => {
+        const text = 'x'.repeat(8 * 1024 * 1024)
+        const app = appWith((_req, res) => {
+            res.json({ text })
+            throw new Error('audit log failed')
+        })
+
+        const response = await request(app).get('/')
+
+        expect(response.body.text).toHaveLength(text.length)
+        expect(logged()).toEqual(['audit log failed'])
+    })
 
     it.each([
         ['Transfer-Encoding', 'chunked'],
@@ -1281,8 +1391,34 @@ describe.each([
         const verify = (token: unknown, callback: (error?: Error) => void) =>
             setTimeout(() => callback(token === 'good' ? undefined : new Error('Bad token.')), 5)
         const withContext = createHandler({ context: () => ({}) })
+        const authenticate: RequestHandler = (req, _res, next) => {
+            verify(req.query.token, (error) =>
+                next(error && new UnauthenticatedUserError('Token expired.'))
+            )
+        }
 
         it.each([
+            // Wrappers whose `length` doesn't count `next`.
+            ['a wrapper with (...args)', apiHandler((...args) => authenticate(...args))],
+            [
+                'a wrapper with (req, ...rest)',
+                apiHandler((req, ...rest) => authenticate(req, ...rest))
+            ],
+            [
+                'a wrapper with arguments',
+                apiHandler(function () {
+                    // eslint-disable-next-line prefer-rest-params
+                    return Reflect.apply(authenticate, undefined, arguments)
+                })
+            ],
+            [
+                'a default value for next',
+                apiHandler((req, res, next = () => undefined) => authenticate(req, res, next))
+            ],
+            [
+                'a wrapper in createHandler',
+                withContext((req, _ctx, ...rest) => authenticate(req, ...rest))
+            ],
             [
                 'apiHandler, passing an error to next()',
                 apiHandler((req, _res, next) => {
@@ -1328,6 +1464,18 @@ describe.each([
                 secret.mockClear()
             }
             expect(logged()).toEqual([])
+        })
+
+        it.each([
+            ['no parameters', () => undefined],
+            ['a spread in its body', (req: Request) => void Math.max(...[req.url.length])],
+            ['a rest in a destructured parameter', ({ url, ...rest }: Request) => void [url, rest]]
+        ])('continues for a function without next: %s', async (_label, func) => {
+            const app = createExpress()
+            app.use(apiHandler(func))
+            app.get('/', (_req, res) => void res.json({ reached: true }))
+
+            expect((await request(app).get('/')).body).toEqual({ reached: true })
         })
 
         it('does not continue for it when it returns without calling next()', async () => {
