@@ -693,7 +693,7 @@ describe('everything else is the same as apiHandler', () => {
         ['returns nothing', 404, () => undefined],
         ['returns a value', 200, () => ({ down: true })],
         ['responds without a return', 200, (_req, res) => void res.json({ early: true })],
-        ['calls next() in a callback', 404, (_req, _res, next) => void setTimeout(next, 5)],
+        ['calls next() in a callback', 404, (_req, _res, next) => void setTimeout(() => next(), 5)],
         ['throws', 403, () => Promise.reject(new ForbiddenError())]
     ])('as middleware mounted with use(), when it %s: %i', async (_label, status, func) => {
         const [plain, contextual] = await Promise.all(

@@ -8,8 +8,7 @@
     "target": "es2022",
     "strict": true,
     "noEmit": true,
-    "types": ["node"],
-    "ignoreDeprecations": "6.0"
+    "types": ["node"]
   },
   "include": ["*.ts"]
 }

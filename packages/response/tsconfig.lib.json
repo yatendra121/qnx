@@ -2,12 +2,13 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "rootDir": "../..",
-    "target": "ESNext",
-    "lib": ["ESNext"],
+    // What Node 18, the oldest version in package.json "engines", supports. A newer function, such
+    // as Array.prototype.toSorted, is then a type error instead of a crash there.
+    "target": "ES2022",
+    "lib": ["ES2022"],
     "noEmit": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
-    "esModuleInterop": true,
     "types": ["node"]
   },
   "include": ["src/**/*.ts"],

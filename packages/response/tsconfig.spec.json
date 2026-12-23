@@ -1,8 +1,5 @@
 {
-  "extends": "./tsconfig.json",
-  "compilerOptions": {
-    "outDir": "../../dist/out-tsc",
-    "types": ["vitest/globals", "vite/client", "node"]
-  },
-  "include": ["vite.config.ts", "src/**/__tests__/*.ts", "src/**/__bench__/*.ts"]
+  "extends": "./tsconfig.lib.json",
+  "include": ["package-tests/express4.d.ts", "src/**/*.ts"],
+  "exclude": []
 }

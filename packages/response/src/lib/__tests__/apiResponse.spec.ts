@@ -250,7 +250,7 @@ describe('ApiResponse edge cases', () => {
     })
 
     // As from a loop that found no errors, or from one validator per field that each found none.
-    it.each([{}, { email: [], name: [] }])(
+    it.each<Record<string, string[]>>([{}, { email: [], name: [] }])(
         'treats %j as no field errors: 200 without errors or an error code',
         async (errors) => {
             const { status, body } = await send(

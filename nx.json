@@ -6,6 +6,9 @@
   },
   "extends": "nx/presets/npm.json",
   "$schema": "./node_modules/nx/schemas/nx-schema.json",
+  "namedInputs": {
+    "default": ["{projectRoot}/**/*", "{workspaceRoot}/vite.config.base.ts"]
+  },
   "targetDefaults": {
     "lint": {
       "inputs": ["default", "{workspaceRoot}/eslint.config.mjs"],

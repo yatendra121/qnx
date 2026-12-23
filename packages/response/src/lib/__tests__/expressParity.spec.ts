@@ -7,6 +7,7 @@ import type { NextFunction, Request, Response } from 'express'
 import request from 'supertest'
 import { afterAll, describe, expect, it } from 'vitest'
 import { apiErrorHandler, apiHandler, notFoundHandler } from '@qnx/response'
+import type { ExecuteFun } from '@qnx/response'
 
 const dir = mkdtempSync(join(tmpdir(), 'qnx-parity-'))
 const file = join(dir, 'report.txt')
@@ -46,7 +47,7 @@ describe.each([
     ['Express 4', express4 as unknown as typeof express]
 ])('a function that responds itself, in %s', (_name, createApp) => {
     /** The response of the function as the last route, and the last middleware, of a router. */
-    async function responses(handler: Parameters<typeof apiHandler>[0]) {
+    async function responses(handler: ExecuteFun) {
         const app = createApp()
         app.engine('txt', (_path, _options, callback) => callback(null, 'a page'))
         app.set('views', dir)

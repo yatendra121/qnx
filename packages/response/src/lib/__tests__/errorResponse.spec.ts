@@ -1,6 +1,6 @@
 import express from 'express'
 import express4 from 'express4'
-import type { Response } from 'express'
+import type { Request, Response } from 'express'
 import request from 'supertest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'

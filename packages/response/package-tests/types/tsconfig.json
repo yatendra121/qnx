@@ -13,8 +13,7 @@
     // As in a project that publishes or references types: every exported type must have a name.
     "declaration": true,
     "skipLibCheck": false,
-    "types": ["node"],
-    "ignoreDeprecations": "6.0"
+    "types": ["node"]
   },
   "include": ["*.mts", "*.cts"]
 }

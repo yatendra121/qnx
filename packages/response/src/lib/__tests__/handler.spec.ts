@@ -19,6 +19,7 @@ import {
     notFoundHandler,
     setResponseOptions
 } from '@qnx/response'
+import type { ExecuteFun } from '@qnx/response'
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -901,7 +902,7 @@ describe('apiHandler with responses sent later: sendFile, download and render', 
             app.get(
                 '/',
                 apiHandler((_req, res) => {
-                    res.render(file, (_error, html) => {
+                    res.render(file, (_error: Error, html: string) => {
                         setTimeout(() => res.send(html), 5)
                     })
                 })
@@ -919,7 +920,7 @@ describe('apiHandler with responses sent later: sendFile, download and render', 
                 '/relative',
                 apiHandler((_req, res) => {
                     try {
-                        res.sendFile('relative.txt')
+                        return res.sendFile('relative.txt')
                     } catch {
                         return 'fallback'
                     }
@@ -1204,7 +1205,7 @@ describe.each([
     })
 
     /** An app with one route, and both middlewares registered as the README shows. */
-    function appWith(...handlers: Parameters<typeof apiHandler>[0][]) {
+    function appWith(...handlers: ExecuteFun[]) {
         const app = createExpress()
         app.get('/', ...handlers.map((handler) => apiHandler(handler)))
         app.use(notFoundHandler)

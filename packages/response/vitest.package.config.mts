@@ -8,7 +8,6 @@ import { defineConfig } from 'vitest/config'
 export default defineConfig({
   test: {
     include: ['package-tests/**/*.spec.ts'],
-    environment: 'node',
     // Node, not Vite, loads the built files, so ESM/CJS resolution is what consumers get.
     server: { deps: { external: [/\/dist\//] } }
   }

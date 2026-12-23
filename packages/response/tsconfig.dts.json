@@ -11,7 +11,6 @@
     // Leaves out functions marked @internal, which index.ts doesn't export: editors with the
     // older `node` module resolution would suggest importing them from dist/.
     "stripInternal": true,
-    "sourceMap": false,
     "rootDir": "./src",
     "outDir": "./dist/types",
     "paths": {

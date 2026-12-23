@@ -43,12 +43,10 @@
     "node": ">=18"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.lib.json --noEmit && vite build && tsc -p tsconfig.dts.json && node ../../tools/scripts/esm-declarations.mjs dist/types",
+    "build": "vite build && tsc -p tsconfig.dts.json && node ../../tools/scripts/esm-declarations.mjs dist/types",
     "test": "vitest",
-    "test:package": "nx test-package response",
     "bench": "vitest bench --run",
     "test:coverage": "vitest run --coverage",
-    "lint:scripts": "eslint . --ext .ts",
     "format": "prettier . '!README.md' --write"
   },
   "peerDependencies": {
