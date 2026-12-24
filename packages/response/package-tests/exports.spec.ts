@@ -16,7 +16,6 @@ const publicNames = [
     'apiErrorHandler',
     'apiHandler',
     'asyncValidatorHandler',
-    'createHandler',
     'errorApiResponse',
     'initializeApiResponse',
     'notFoundHandler',

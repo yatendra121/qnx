@@ -227,16 +227,17 @@ app.post(
 app.delete(
     '/users/:id',
     apiHandler(async () => {
-        // Returning nothing from a route sends 204 No Content.
+        // A function that takes only req and returns nothing sends 204 No Content.
     })
 )
 
-// Middleware mounted with use() continues to the routes below when it returns nothing.
+// Middleware takes next, and calls it to continue to the routes below.
 const account = express.Router()
 account.use(
-    apiHandler(async (req, res) => {
+    apiHandler(async (req, res, next) => {
         if (req.get('authorization') !== 'Bearer test') throw new UnauthenticatedUserError()
         res.locals['user'] = 'test'
+        next()
     })
 )
 account.get('/me', apiHandler(async (_req, res) => ({ user: res.locals['user'] }))

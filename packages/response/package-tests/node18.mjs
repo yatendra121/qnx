@@ -26,8 +26,7 @@ const nameSchema = {
 }
 
 for (const [format, [response, errors]] of Object.entries(builds)) {
-  const { apiErrorHandler, apiHandler, createHandler, notFoundHandler, setResponseOptions } =
-    response
+  const { apiErrorHandler, apiHandler, notFoundHandler, setResponseOptions } = response
   const logged = []
   setResponseOptions({ onServerError: (error) => logged.push(error.message) })
 
@@ -43,7 +42,17 @@ for (const [format, [response, errors]] of Object.entries(builds)) {
     )
     app.get(
       '/me',
-      createHandler({ context: async () => ({ id: 1 }) })((_req, ctx) => ctx)
+      apiHandler(async (req, _res, next) => {
+        req.auth = { id: 1 }
+        next()
+      }),
+      apiHandler((req) => req.auth)
+    )
+    app.get(
+      '/later',
+      apiHandler((_req, res) => {
+        setTimeout(() => res.json({ later: true }), 5)
+      })
     )
     app.get(
       '/missing',
@@ -96,6 +105,7 @@ for (const [format, [response, errors]] of Object.entries(builds)) {
     ])
     assert.equal((await send('POST', '/users', '{"name":'))[0], 400)
     assert.deepEqual(await send('GET', '/me'), [200, { data: { id: 1 } }])
+    assert.deepEqual(await send('GET', '/later'), [200, { later: true }])
     assert.deepEqual(await send('GET', '/missing'), [404, error('User not found.', 'not_found')])
     assert.deepEqual(await send('GET', '/nope'), [404, error('Route not found.', 'not_found')])
     assert.deepEqual(await send('GET', '/fails'), [500, serverError])

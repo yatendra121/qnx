@@ -57,11 +57,8 @@ export type DefaultRequest = ExRequest<Record<string, string>>
 export type ValidatedRequest<
     Schemas extends RequestSchemas,
     Req extends AnyRequest = DefaultRequest
-> = Omit<Req, keyof Schemas & RequestPart> & {
-    [Part in keyof Schemas & RequestPart]: Schemas[Part] extends StandardSchemaV1<
-        unknown,
-        infer Output
-    >
+> = Omit<Req, RequestPart> & {
+    [Part in RequestPart]: Schemas[Part] extends StandardSchemaV1<unknown, infer Output>
         ? Output
         : Req[Part]
 }
@@ -74,13 +71,19 @@ const requestParts: readonly RequestPart[] = ['params', 'query', 'body']
  * silently), a schema that is undefined (which would too), or a value that isn't a Standard
  * Schema, such as a zod version before 3.24.
  *
- * @param caller - Who received the schemas, for the error message.
  * @internal
  */
-export function assertRequestSchemas(caller: string, schemas: RequestSchemas) {
-    for (const [part, schema] of Object.entries(schemas)) {
+export function assertRequestSchemas(schemas: unknown) {
+    // Undefined schemas, such as from a circular import, would skip validation. A function is a
+    // schema that can be called, such as ArkType's, passed without `{ body: ... }`.
+    if (typeof schemas !== 'object' || schemas === null) {
+        throw new TypeError(
+            'apiHandler takes (handler) or (schemas, handler), with schemas such as { body: schema }.'
+        )
+    }
+    for (const [part, schema] of Object.entries(schemas as RequestSchemas)) {
         if (!requestParts.some((known) => known === part)) {
-            throw new TypeError(`${caller} validates only body, query and params, not "${part}".`)
+            throw new TypeError(`apiHandler validates only body, query and params, not "${part}".`)
         }
         if (schema === undefined) {
             throw new TypeError(

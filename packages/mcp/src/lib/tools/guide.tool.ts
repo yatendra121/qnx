@@ -191,7 +191,7 @@ What the happy-path docs don't show. Each item is a real behaviour of the packag
 - [ ] **Log your errors.** Clients never get an unexpected error's details, so the log is the only place to find them. \`onServerError(error, req)\` receives every 5xx, including a thrown \`ServerError\`: pass the original error as its \`cause\` so the log has it.
 - [ ] **Convert database errors in one place.** Use the \`mapError\` option instead of a try/catch around each query, for example to send 409 for a unique violation.
 - [ ] **Register \`notFoundHandler\` and \`apiErrorHandler\` after your routes,** so unmatched routes get a JSON 404, malformed JSON gets 400 and oversized bodies 413 instead of 500.
-- [ ] **Return a body where the client expects one.** A route that returns nothing answers 204 No Content, and middleware mounted with \`app.use()\` continues to the next handler unless it takes \`next\`, which it must then call: get-response-docs with pattern handler-return-values.
+- [ ] **Return a body where the client expects one.** A function that takes only \`req\` and returns nothing answers 204 No Content. One that takes \`res\` has to respond or return a value, and middleware has to take \`next\` and call it: get-response-docs with pattern handler-return-values.
 - [ ] **Set non-200 statuses.** A create responds 200 unless you call \`setStatusCode(201)\` or \`res.status(201)\`.
 - [ ] **Don't rely on the \`ValidationError\` message** to reach the client. The first field error is sent instead. \`UnauthenticatedUserError\` messages are sent, so keep them safe to show.
 

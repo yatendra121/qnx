@@ -20,6 +20,5 @@ export const apiErrorHandler: ErrorRequestHandler = (error, _req, res, _next) =>
  * nothing when a handler has already started the response and then called `next()`.
  */
 export const notFoundHandler: RequestHandler = (_req, res) => {
-    if (res.headersSent) return
-    errorApiResponse(res, new NotFoundError('Route not found.'))
+    if (!res.headersSent) errorApiResponse(res, new NotFoundError('Route not found.'))
 }

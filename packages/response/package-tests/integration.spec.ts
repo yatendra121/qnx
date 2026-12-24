@@ -4,14 +4,14 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { matrix, tick } from './load'
 import type { Packages } from './load'
 import type expressModule from 'express'
+import type { Request } from 'express'
 
 /**
  * One app, built the way the README shows, run against every published build and Express
  * version. Each route covers one documented behaviour.
  */
 function buildApp(express: typeof expressModule, { response, errors }: Packages) {
-    const { apiHandler, createHandler, initializeApiResponse, notFoundHandler, apiErrorHandler } =
-        response
+    const { apiHandler, initializeApiResponse, notFoundHandler, apiErrorHandler } = response
     const { NotFoundError, ConflictError, ApiError, UnauthenticatedUserError } = errors
     const users = new Map([['1', { id: '1', email: 'ada@example.com' }]])
 
@@ -94,47 +94,43 @@ function buildApp(express: typeof expressModule, { response, errors }: Packages)
 
     app.get('/plain-middleware', (_req, _res, next) => next(new NotFoundError('Store not found.')))
 
+    // An ordinary Express handler that responds in a callback.
     app.get(
-        '/auth',
-        apiHandler(async (_req, res, next) => {
-            res.locals.user = 'ada'
-            next()
-        }),
-        (_req, res) => void res.json({ user: res.locals.user })
-    )
-
-    // Middleware mounted with use() that returns nothing continues, as in 0.x.
-    const account = express.Router()
-    account.use(
-        apiHandler(async (req, res) => {
-            if (req.headers.authorization !== 'Bearer ada') throw new UnauthenticatedUserError()
-            res.locals.user = 'ada'
+        '/later',
+        apiHandler((_req, res) => {
+            setTimeout(() => res.status(202).json({ queued: true }), 5)
         })
     )
-    account.get('/me', (_req, res) => void res.json({ user: res.locals.user }))
-    app.use('/account', account)
 
-    const handlerWithAuth = createHandler({
-        context: async (req) => {
-            const user = req.get('x-user')
-            if (!user) throw new UnauthenticatedUserError()
-            return { user }
-        }
+    // The signed-in user, as the README shows: a middleware, and a function that reads the request.
+    type WithUser = Pick<Request, 'headers'> & { user?: string }
+    const authenticate = apiHandler(async (req: Request & WithUser, _res, next) => {
+        const user = req.get('x-user')
+        if (!user) throw new UnauthenticatedUserError()
+        req.user = user
+        next()
     })
-    app.get(
-        '/profile',
-        handlerWithAuth((_req, ctx) => ctx)
+    const getUser = (req: WithUser) => {
+        if (!req.user) throw new UnauthenticatedUserError()
+        return req.user
+    }
+    const account = express.Router()
+    account.use(authenticate)
+    account.get(
+        '/me',
+        apiHandler((req) => ({ user: getUser(req) }))
     )
-    app.put(
+    account.put(
         '/orders/:id',
-        handlerWithAuth(
+        apiHandler(
             {
                 params: z.object({ id: z.coerce.number() }),
                 body: z.object({ note: z.string() })
             },
-            (req, ctx) => ({ id: req.params.id, note: req.body.note, by: ctx.user })
+            (req) => ({ id: req.params.id, note: req.body.note, by: getUser(req) })
         )
     )
+    app.use('/account', account)
 
     app.use(notFoundHandler)
     app.use(apiErrorHandler)
@@ -234,28 +230,25 @@ describe.each(matrix)('%s', (name, load, express) => {
         expect(res.text).toBe('')
     })
 
-    it('continues after use() middleware that returns nothing, and sends what it throws', async () => {
-        const res = await request(app).get('/account/me').set('Authorization', 'Bearer ada')
-        expect(res.status).toBe(200)
-        expect(res.body).toEqual({ user: 'ada' })
-
-        const denied = await request(app).get('/account/me')
-        expect(denied.status).toBe(401)
-        expect(denied.body.errorCode).toBe('unauthenticated')
+    it('leaves the response to a function that responds in a callback', async () => {
+        const res = await request(app).get('/later')
+        expect(res.status).toBe(202)
+        expect(res.body).toEqual({ queued: true })
     })
 
-    it('passes the context from createHandler, and sends its 401 before validating', async () => {
-        const profile = await request(app).get('/profile').set('x-user', 'ada')
+    it('gives handlers the user that a middleware identified, and sends 401 before validating', async () => {
+        const profile = await request(app).get('/account/me').set('x-user', 'ada')
         expect(profile.status).toBe(200)
         expect(profile.body).toEqual({ data: { user: 'ada' } })
 
-        const order = request(app).put('/orders/7').set('x-user', 'ada')
+        const order = request(app).put('/account/orders/7').set('x-user', 'ada')
         expect((await order.send({ note: 'Glass' })).body).toEqual({
             data: { id: 7, note: 'Glass', by: 'ada' }
         })
-        expect((await request(app).put('/orders/nope').set('x-user', 'ada')).status).toBe(400)
+        const invalid = await request(app).put('/account/orders/nope').set('x-user', 'ada')
+        expect(invalid.status).toBe(400)
 
-        const denied = await request(app).put('/orders/nope')
+        const denied = await request(app).put('/account/orders/nope')
         expect(denied.status).toBe(401)
         expect(denied.body.errorCode).toBe('unauthenticated')
     })
@@ -317,10 +310,6 @@ describe.each(matrix)('%s', (name, load, express) => {
         const res = await request(app).get('/plain-middleware')
         expect(res.status).toBe(404)
         expect(res.body.message).toBe('Store not found.')
-    })
-
-    it('runs as middleware when the function calls next()', async () => {
-        expect((await request(app).get('/auth')).body).toEqual({ user: 'ada' })
     })
 
     it('closes a half-sent response and reports the error', async () => {

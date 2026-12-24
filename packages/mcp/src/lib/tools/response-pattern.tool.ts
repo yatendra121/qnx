@@ -65,18 +65,21 @@ router.post('/users', apiHandler(async (req) => {
 }))`
     },
     'handler-return-values': {
-        description: `What apiHandler does with the value your function returns:
+        description: `What you return is sent, and what you throw becomes an error response. The rest is plain Express, and the function's parameters show what it does:
 
-| Your function | Result |
+| Your function | When it returns nothing |
 | --- | --- |
-| Returns an \`ApiResponse\` | Sends it with its own status |
-| Returns any other value, including \`null\`, \`0\` or \`''\` | 200 \`{ data: value }\` |
-| Returns \`res\` (\`return res.status(202).send(...)\`) | Already sent, nothing more happens |
-| Returns nothing, in a route (\`router.get\`, \`router.delete\`, ...) | **204 No Content** |
-| Returns nothing, in middleware mounted with \`app.use()\` or \`router.use()\` | The next handler runs, as if it called \`next()\`. If the function has a \`next\` parameter, the request waits until it calls \`next()\` or responds |
-| Calls \`next()\` | Nothing is sent: the next handler owns the response |
+| \`(req) => ...\` | **204 No Content** is sent, in a route and in \`app.use()\` |
+| \`(req, res) => ...\` | Nothing is sent: it responds itself with \`res\`, now or later in a callback |
+| \`(req, res, next) => ...\` | Nothing is sent: it is middleware, and calls \`next()\` to continue, or responds |
 
-Express sets \`req.route\` only while a route runs, which is how the two "returns nothing" rows are told apart. Middleware placed in a route before its handler (\`router.get('/x', auth, handler)\`) is part of the route, so it must call \`next()\`.`,
+| It returns | Result |
+| --- | --- |
+| An \`ApiResponse\` | Sent with its own status |
+| Any other value, including \`null\`, \`0\` or \`''\` | 200 \`{ data: value }\`, or the status set with \`res.status()\` |
+| \`res\` (\`return res.status(202).json(...)\`) | Already sent, nothing more happens |
+
+\`apiHandler\` never calls \`next()\` by itself, and once the function has called it, the next handler owns the response. Name every parameter: a function such as \`(...args) => check(...args)\` counts as \`(req)\`.`,
         code: `import { apiHandler, initializeApiResponse } from '@qnx/response'
 import { UnauthenticatedUserError } from '@qnx/errors'
 
@@ -91,18 +94,20 @@ router.delete('/items/:id', apiHandler(async (req) => {
     return initializeApiResponse().setMessage('Deleted.')
 }))
 
-// Mounted with use(), without a next parameter: returning nothing continues to the routes below
-router.use(apiHandler(async (req) => {
+// 200 { data: user }, with a cookie
+router.post('/login', apiHandler(async (req, res) => {
+    const session = await signIn(req.body)
+    res.cookie('session', session.token, { httpOnly: true })
+    return session.user
+}))
+
+// Middleware takes next, and calls it to continue: in app.use(), router.use() and before a route's handler
+router.use(apiHandler(async (req, _res, next) => {
     const user = await loadUser(req)
     if (!user) throw new UnauthenticatedUserError()
     req.user = user
-}))
-
-// In a route, before its handler: call next()
-router.get('/me', apiHandler(async (req, _res, next) => {
-    req.user = await loadUser(req)
     next()
-}), showProfile)`
+}))`
     },
     success: {
         description: 'Return a success response (HTTP 200). Raw return values are auto-wrapped in { data: ... }. Use initializeApiResponse() to include a message or control the shape.',
@@ -222,22 +227,37 @@ router.get('/users/:id', apiHandler({ params: idParams }, async (req) => {
 // Content-Type: application/json header, or express.json() isn't installed.`
     },
     'handler-context': {
-        description: 'Stop repeating getAuth(req) in every handler. createHandler({ context }) returns a version of apiHandler, used with or without schemas, whose functions receive what context returns as the second argument: (req, ctx, res, next). ctx is typed by what context returns, sync or async. The order is context, validation, function: an error context throws, such as UnauthenticatedUserError (401), is sent through the usual error handling without validating the request. context sees the raw, unvalidated request, and runs once each time a handler runs.',
+        description: "Give handlers the signed-in user, or any other context. A middleware finds out who sent the request, and a function such as getAuth(req) reads it in the handler. The middleware runs before the route's validation, so a request that isn't signed in gets a 401, not field errors. getAuth throws as well, so a route without the middleware answers 401 instead of running without a user. Load other context with a function too, such as const team = await loadTeam(req): what it throws becomes the response. createHandler, which 1.0.0-beta.3 to beta.6 had for this, was removed.",
         code: `import { UnauthenticatedUserError } from '@qnx/errors'
-import { createHandler } from '@qnx/response'
+import { apiHandler } from '@qnx/response'
+import type { Request } from 'express'
 
-export const handlerWithAuth = createHandler({
-    context: async (req) => {
-        const auth = await verifyToken(req.get('authorization'))
-        if (!auth) throw new UnauthenticatedUserError()
-        return auth
+declare global {
+    namespace Express {
+        interface Request {
+            auth?: { userId: string }
+        }
     }
+}
+
+export const authenticate = apiHandler(async (req, _res, next) => {
+    const auth = await verifyToken(req.get('authorization'))
+    if (!auth) throw new UnauthenticatedUserError()
+    req.auth = auth
+    next()
 })
 
-router.get('/me', handlerWithAuth((req, ctx) => User.findById(ctx.userId)))
+export function getAuth(req: Pick<Request, 'auth'>) {
+    if (!req.auth) throw new UnauthenticatedUserError()
+    return req.auth
+}
 
-router.get('/orders/:id', handlerWithAuth({ params: idParams }, (req, ctx) => {
-    return Order.find(ctx, req.params.id)
+router.use(authenticate)
+
+router.get('/me', apiHandler(async (req) => User.findById(getAuth(req).userId)))
+
+router.get('/orders/:id', apiHandler({ params: idParams }, async (req) => {
+    return Order.find(getAuth(req), req.params.id)
 }))`
     },
     unauthenticated: {
@@ -253,7 +273,7 @@ throw new UnauthenticatedUserError('Session expired.')
 return errorApiResponse(res, new UnauthenticatedUserError())`
     },
     'server-error': {
-        description: `Any error that isn't an \`ApiError\`, a ZodError or a body-parser error is unexpected: it's sent as a 500 with only \`serverErrorMessage\` ("Something went wrong. Please try again."), and passed to \`onServerError\`. Its message and stack trace are never sent to the client, not even in development: read them in the server log.
+        description: `Any error that isn't an \`ApiError\`, a ZodError or one from Express's own middleware, such as body-parser, is unexpected: it's sent as a 500 with only \`serverErrorMessage\` ("Something went wrong. Please try again."), and passed to \`onServerError\`. Its message and stack trace are never sent to the client, not even in development: read them in the server log.
 
 | You throw | Status | Body | \`onServerError\` called |
 | --- | --- | --- | --- |
@@ -299,7 +319,7 @@ app.use(apiErrorHandler)
 \`\`\``
     },
     'resource-route': {
-        description: 'resourceRoute was removed in 1.0. Register each route with router.get/post/put/delete and apiHandler, which can then validate the request with schemas. A delete that returns nothing now sends 204.',
+        description: 'resourceRoute was removed in 1.0. Register each route with router.get/post/put/delete and apiHandler, which can then validate the request with schemas. A delete function that takes only req and returns nothing now sends 204.',
         code: `// 0.x
 resourceRoute(router, { findAll, findOne, create, update, remove })
 
@@ -319,16 +339,15 @@ router.delete('/:id', apiHandler({ params: idParams }, remove))`
 | --- | --- |
 | \`apiHandler(fn)\`, \`apiHandler({ body, query, params }, fn)\` | Wraps a route or middleware: see handler-return-values. With schemas, validates the request first and types \`req\`: see zod-validation |
 | \`asyncValidatorHandler\` | The old name of \`apiHandler\`: the same function, deprecated. Versions before 1.0.0-beta.4 have only this name |
-| \`createHandler({ context })\` | Returns a version of \`apiHandler\` whose functions receive \`(req, ctx, res, next)\`: see handler-context |
 | \`initializeApiResponse()\` | Starts a response. \`new ApiResponse()\` and \`ApiResponse.getInstance()\` do the same |
 | \`setResponseOptions({ onServerError, mapError, serverErrorMessage })\` | \`onServerError(error, req)\` is called for unexpected errors (type \`ServerErrorHandler\`). \`mapError(error, req)\` turns other libraries' errors into an \`ApiError\` (type \`ErrorMapper\`), and \`serverErrorMessage\` sets the 500 message. See server-error |
 | \`notFoundHandler\` | Express middleware that sends 404 \`{ message: 'Route not found.', error, errorCode: 'not_found' }\`: \`app.use(notFoundHandler)\` after your routes |
 | \`apiErrorHandler\` | Express error middleware that sends errors the way the handler does: \`app.use(apiErrorHandler)\` after your routes |
 | \`errorApiResponse(res, error)\` | Sends the response for any error, the way the handler does. Use it in plain Express code |
 
-**Types:** \`RequestSchemas\` (\`{ body?, query?, params? }\`), \`ValidatedRequest<Schemas, Req>\` (the typed request), \`StandardSchemaV1\` (what a schema must implement), \`AsyncHandler\`, \`ExecuteFun\`, \`ContextHandler\` (what \`createHandler\` returns), \`ContextExecuteFun\`, \`ResponseOptions\`, \`ServerErrorHandler\`, \`ErrorMapper\`, \`ApiSuccessBody\`, \`ApiErrorBody\`, \`ApiResponseBody\` (for typing clients and tests), \`AdditionalFields\`.
+**Types:** \`RequestSchemas\` (\`{ body?, query?, params? }\`), \`ValidatedRequest<Schemas, Req>\` (the typed request), \`StandardSchemaV1\` (what a schema must implement), \`AsyncHandler\`, \`ExecuteFun\`, \`ResponseOptions\`, \`ServerErrorHandler\`, \`ErrorMapper\`, \`ApiSuccessBody\`, \`ApiErrorBody\`, \`ApiResponseBody\` (for typing clients and tests), \`AdditionalFields\`.
 
-**Removed in 1.0:** \`resourceRoute\`, \`invalidApiResponse\`, \`invalidValueApiResponse\`, \`throwInvalidValueApiResponse\`, \`unauthenticateApiResponse\`, \`serverErrorApiResponse\`, \`setCallback\`, \`errorFormatter\`, \`ApiResponseErrorsValue\`, \`.response(res)\` (now \`.send(res)\`), \`.setError()\` and \`.setServerError()\`.
+**Removed in 1.0:** \`resourceRoute\`, \`invalidApiResponse\`, \`invalidValueApiResponse\`, \`throwInvalidValueApiResponse\`, \`unauthenticateApiResponse\`, \`serverErrorApiResponse\`, \`setCallback\`, \`errorFormatter\`, \`ApiResponseErrorsValue\`, \`.response(res)\` (now \`.send(res)\`), \`.setError()\`, \`.setServerError()\`, and \`createHandler\`, which only the betas had (see handler-context).
 
 **\`ApiResponse\` methods** (each returns the instance, except \`send\`)
 

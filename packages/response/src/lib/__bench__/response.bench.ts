@@ -13,8 +13,7 @@ import {
 // Run with `pnpm bench` in packages/response.
 
 // A stand-in for Express's response. json() serializes the body like res.json does, so each
-// result includes the JSON cost a real response pays; the socket write isn't included. The
-// methods that send later are here because apiHandler wraps them on every request.
+// result includes the JSON cost a real response pays; the socket write isn't included.
 const responseMethods = {
     headersSent: false,
     req: undefined,
@@ -24,10 +23,7 @@ const responseMethods = {
     json(body: unknown) {
         JSON.stringify(body)
         return this
-    },
-    sendFile: () => undefined,
-    download: () => undefined,
-    render: () => undefined
+    }
 }
 // A new response each time, as Express creates one per request.
 const createRes = () => Object.create(responseMethods) as ExResponse

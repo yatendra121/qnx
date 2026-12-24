@@ -40,12 +40,9 @@ export const packages: PackageInfo[] = [
         docsTool: 'get-response-docs { "pattern": "all" }',
         exports: [
             fn('apiHandler',
-                "apiHandler(func: ExecuteFun<Req, Res>): AsyncHandler, or apiHandler({ body?, query?, params? }, func: ExecuteFun<ValidatedRequest<Schemas, Req>, Res>): AsyncHandler. TypeScript infers every type argument. With schemas, the request is validated first (400 with every field error) and req.body, req.query and req.params have the schemas' output types"
+                "apiHandler(func: ExecuteFun<Req, Res>): AsyncHandler, or apiHandler({ body?, query?, params? }, func: ExecuteFun<ValidatedRequest<Schemas, Req>, Res>): AsyncHandler. What func returns is sent. When it returns nothing, (req) sends 204, (req, res) has to respond itself, and (req, res, next) is middleware, which calls next() itself. TypeScript infers every type argument. With schemas, the request is validated first (400 with every field error) and req.body, req.query and req.params have the schemas' output types"
             ),
             fn('asyncValidatorHandler', 'asyncValidatorHandler: the old name of apiHandler, deprecated. The same function. Versions before 1.0.0-beta.4 have only this name'),
-            fn('createHandler',
-                "createHandler({ context: (req) => Context | Promise<Context> }): ContextHandler<Context>. Returns a version of apiHandler, called with or without schemas, whose functions receive (req, ctx, res, next). context runs before validation, once each time a handler runs, and an error it throws is sent like one the function throws"
-            ),
             cls('ApiResponse', 'class ApiResponse<T = unknown>. Build with setData, setMessage, setStatusCode and the other setters, then send(res)'),
             fn('initializeApiResponse', 'initializeApiResponse<T>(): ApiResponse<T>'),
             fn('setResponseOptions',
@@ -59,8 +56,6 @@ export const packages: PackageInfo[] = [
             type('ValidatedRequest', 'ValidatedRequest<Schemas, Req = Request>: Req with body, query and params replaced by the output types of their schemas'),
             type('StandardSchemaV1', 'StandardSchemaV1: the Standard Schema interface (standardschema.dev), implemented by zod 4, zod/mini, valibot and ArkType'),
             type('ExecuteFun', 'ExecuteFun<Req = Request, Res = Response> = (req: Req, res: Res, next: NextFunction) => unknown. Without a schema or an annotation, each of req.params is a string; annotate an Express 5 wildcard, a list, as Request<{ path: string[] }>'),
-            type('ContextHandler', 'ContextHandler<Context>: what createHandler returns. Called as handler(func) or handler({ body?, query?, params? }, func)'),
-            type('ContextExecuteFun', 'ContextExecuteFun<Req, Context, Res = Response> = (req: Req, ctx: Context, res: Res, next: NextFunction) => unknown'),
             type('ApiSuccessBody', 'ApiSuccessBody<T> = { data?: T; message?: string; [key: string]: unknown }. The body below status 400; it never has errorCode'
             ),
             type(

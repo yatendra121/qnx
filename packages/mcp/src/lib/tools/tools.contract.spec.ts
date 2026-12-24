@@ -846,35 +846,30 @@ describe('@qnx/response docs state real behaviour (B5, B8, B16)', () => {
         expect(text).not.toContain('default 500')
     })
 
-    it('explains the 204 from a route returning nothing, and that use() middleware continues', async () => {
+    it('explains what a function that returns nothing does, from its parameters', async () => {
         const server = await serve((app) => {
-            app.use(apiHandler(async () => undefined))
-            app.delete('/x', apiHandler(async () => undefined))
-        })
-        const real = await server.request('DELETE', '/x')
-        await server.close()
-        expect(real.status).toBe(204)
-        expect(real.text).toBe('')
-        const text = (await callTool('get-response-docs', { pattern: 'handler-return-values' })).text
-        expect(text).toContain('204')
-        expect(text).toMatch(/app\.use\(\)/)
-    })
-
-    it('explains that use() middleware with a next parameter must call it', async () => {
-        const server = await serve((app) => {
-            app.use(apiHandler((_req, res, next) => {
+            app.use('/checked', apiHandler((_req, res, next) => {
                 setTimeout(() => {
                     res.locals.checked = true
                     next()
                 }, 5)
             }))
-            app.get('/x', apiHandler(async (_req, res) => ({ checked: res.locals.checked })))
+            app.use('/checked', apiHandler(async (_req, res) => ({ checked: res.locals.checked })))
+            app.delete('/x', apiHandler(async () => undefined))
+            app.get('/later', apiHandler((_req, res) => {
+                setTimeout(() => res.json({ later: true }), 5)
+            }))
         })
-        const real = await server.request('GET', '/x')
+        const [removed, later, checked] = [await server.request('DELETE', '/x'), await server.request('GET', '/later'),
+            await server.request('GET', '/checked')]
         await server.close()
-        expect(real.text).toBe('{"data":{"checked":true}}')
+        expect([removed.status, removed.text]).toEqual([204, ''])
+        expect(later.text).toBe('{"later":true}')
+        expect(checked.text).toBe('{"data":{"checked":true}}')
         const text = (await callTool('get-response-docs', { pattern: 'handler-return-values' })).text
-        expect(text).toContain('has a `next` parameter, the request waits until it calls `next()` or responds')
+        expect(text).toContain('| `(req) => ...` | **204 No Content** is sent')
+        expect(text).toContain('| `(req, res) => ...` | Nothing is sent')
+        expect(text).toContain('calls `next()` to continue')
     })
 
     it('says where the stack trace goes and explains the choices', async () => {
@@ -1113,6 +1108,7 @@ describe('review-code finds real mistakes without flagging correct code', () => 
         ['plain-error-reaches-client', `router.get('/x', apiHandler(async () => {\n    throw new Error('db password wrong')\n}))`],
         // The deprecated name of apiHandler is checked the same way.
         ['handler-returns-nothing', `router.delete('/x', asyncValidatorHandler(async (req) => {\n    await Item.delete(req.params.id)\n}))`],
+        ['handler-returns-nothing', `app.use(asyncValidatorHandler(async (req, res) => {\n    res.locals.user = await loadUser(req)\n}))`],
         ['route-without-async-handler', `const list = asyncValidatorHandler(async () => items)\nrouter.get('/x', (req, res) => { res.json({}) })`],
         ['deprecated-response-helper', `throwInvalidValueApiResponse('a', 'b')`],
         ['route-without-async-handler', `import { apiHandler } from '@qnx/response'\nrouter.get('/x', (req, res) => { res.json({}) })`],

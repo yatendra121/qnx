@@ -16,13 +16,6 @@ app.get(
   '/legacy',
   response.asyncValidatorHandler(async (req) => req.params)
 )
-export const handlerWithAuth = response.createHandler({
-  context: (req) => ({ host: req.hostname })
-})
-app.get(
-  '/host',
-  handlerWithAuth((_req, ctx) => expectTypeOf(ctx).toEqualTypeOf<{ host: string }>())
-)
 app.use(response.apiErrorHandler)
 expectTypeOf(new errors.TooManyRequestsError().status).toEqualTypeOf<429>()
 expectTypeOf(response.initializeApiResponse<string>().setData('x')).toEqualTypeOf<

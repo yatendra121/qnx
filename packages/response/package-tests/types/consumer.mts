@@ -3,14 +3,13 @@ import express from 'express'
 import type { Request, RequestHandler, Response } from 'express'
 import { expectTypeOf } from 'vitest'
 import { z } from 'zod'
-import { ApiError, ConflictError, NotFoundError } from '@qnx/errors'
+import { ApiError, ConflictError, NotFoundError, UnauthenticatedUserError } from '@qnx/errors'
 import type { ApiErrorJSON, FieldErrors } from '@qnx/errors'
 import {
   ApiResponse,
   apiErrorHandler,
   apiHandler,
   asyncValidatorHandler,
-  createHandler,
   errorApiResponse,
   initializeApiResponse,
   notFoundHandler,
@@ -22,8 +21,6 @@ import type {
   ApiResponseBody,
   ApiSuccessBody,
   AsyncHandler,
-  ContextExecuteFun,
-  ContextHandler,
   ErrorMapper,
   RequestSchemas,
   ResponseOptions,
@@ -86,33 +83,56 @@ app.get(
   })
 )
 
-// createHandler infers ctx, also from an async function.
+// The signed-in user, as the README shows: declared on Express's Request, set by a middleware, and
+// read by a function that accepts any request, also a validated one.
 interface Auth {
   userId: string
 }
-export const handlerWithAuth = createHandler({
-  context: async (req): Promise<Auth> => ({ userId: req.get('x-user') ?? '' })
+declare global {
+  // eslint-disable-next-line @typescript-eslint/no-namespace -- Express's types are extended this way
+  namespace Express {
+    interface Request {
+      auth?: Auth
+    }
+  }
+}
+const authenticate = apiHandler(async (req, res, next) => {
+  const userId = req.get('x-user')
+  if (!userId) throw new UnauthenticatedUserError()
+  req.auth = { userId }
+  next()
 })
-expectTypeOf(handlerWithAuth).toEqualTypeOf<ContextHandler<Auth>>()
+function getAuth(req: Pick<Request, 'auth'>): Auth {
+  if (!req.auth) throw new UnauthenticatedUserError()
+  return req.auth
+}
 app.get(
   '/me',
-  handlerWithAuth((req, ctx, res) => {
-    expectTypeOf(req).toEqualTypeOf<Request<Record<string, string>>>()
-    expectTypeOf(ctx).toEqualTypeOf<Auth>()
-    expectTypeOf(res).toEqualTypeOf<Response>()
-  })
+  authenticate,
+  apiHandler((req) => getAuth(req).userId)
 )
 app.get(
   '/orders/:id',
+  authenticate,
+  apiHandler({ params: z.object({ id: z.coerce.number() }) }, async (req) => {
+    expectTypeOf(req.params).toEqualTypeOf<{ id: number }>()
+    expectTypeOf(getAuth(req)).toEqualTypeOf<Auth>()
+  })
+)
+
+// An app's own helper, as the upgrade guide shows for code that used createHandler.
+export const handlerWithAuth = <Schemas extends RequestSchemas>(
+  schemas: Schemas,
+  func: (req: ValidatedRequest<Schemas>, ctx: Auth) => unknown
+) => apiHandler(schemas, (req) => func(req, getAuth(req)))
+app.get(
+  '/invoices/:id',
+  authenticate,
   handlerWithAuth({ params: z.object({ id: z.uuid() }) }, (req, ctx) => {
     expectTypeOf(req.params).toEqualTypeOf<{ id: string }>()
     expectTypeOf(ctx).toEqualTypeOf<Auth>()
   })
 )
-const profile: ContextExecuteFun<Request, Auth> = (_req, ctx) => ctx.userId
-app.get('/profile', handlerWithAuth(profile))
-// @ts-expect-error context must be a function
-createHandler({ context: 'ada' })
 
 // The builder is typed and chainable.
 const built = ApiResponse.getInstance<number[]>()

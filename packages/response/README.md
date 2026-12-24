@@ -131,14 +131,33 @@ In a frontend, [`@qnx/client`](https://github.com/yatendra121/qnx/tree/main/pack
 
 ## Handlers
 
-`apiHandler` wraps a route's function. What you return is the response:
+`apiHandler` takes a normal Express handler. What you return is sent, and what you throw becomes an error response. The rest is plain Express, and the function's parameters show what it does:
+
+| Function | What it does |
+| --- | --- |
+| `(req) => ...` | Returns the response. Returning nothing sends `204 No Content` |
+| `(req, res) => ...` | Can also respond itself, now or later. Returning nothing sends nothing |
+| `(req, res, next) => ...` | Is [middleware](#write-middleware), and calls `next()` to continue |
+
+```ts
+app.get('/users', apiHandler(async () => users.all()))
+
+app.post('/login', apiHandler({ body: credentials }, async (req, res) => {
+  const session = await signIn(req.body)
+  res.cookie('session', session.token, { httpOnly: true })
+  return session.user // sent, with the cookie
+}))
+
+app.get('/old-page', apiHandler((req, res) => res.redirect('/new-page')))
+```
+
+A function with `res` has to respond or return a value on every path. Otherwise the request waits, as in plain Express. For an empty response, use `res.sendStatus(204)`.
 
 | You return | Response |
 | --- | --- |
 | Any value, including `null` | `200 { "data": value }`, or the status set with `res.status()` |
 | `initializeApiResponse()` | The status, message and fields you set on it |
-| Nothing | `204 No Content`, or the error status set with `res.status()`. In `app.use()` or `router.use()`, the next handler runs instead, unless your function takes `next` |
-| `res`, such as `return res.redirect('/login')` | Nothing more is sent |
+| `res`, such as `return res.status(202).json(job)` | What you sent with it |
 
 For a status, a message or extra fields such as paging, return `initializeApiResponse()`:
 
@@ -179,7 +198,20 @@ If the stream fails, `pipeline` closes the response and the error goes to `onSer
 
 A client that disconnects during the stream is an error for `pipeline` too, with the code `ERR_STREAM_PREMATURE_CLOSE`. Skip that code in `onServerError` if you don't want canceled downloads in your logs.
 
-To respond in a callback, return a promise that waits for it. Otherwise the 204 is sent first, and the callback's own response throws an error that stops the server.
+### Callbacks
+
+A function can respond in a callback, as in plain Express. `apiHandler` doesn't see an error there, so pass it to `next`:
+
+```ts
+app.get('/reports', apiHandler((req, res, next) => {
+  connection.query('SELECT * FROM reports', (error, rows) => {
+    if (error) next(error)
+    else res.json({ data: rows })
+  })
+}))
+```
+
+Don't return the call itself, as `(req, res) => connection.query(...)` does: what you return is sent.
 
 ## Validation
 
@@ -347,50 +379,50 @@ if (error instanceof z.ZodError) return new ServerError() // onServerError gets 
 
 ### Give handlers the signed-in user
 
-`createHandler` makes a version of `apiHandler` that runs `context` first and passes what it returns as the second argument, `ctx`:
+Find out who sent the request in a middleware, and read it with a function:
 
 ```ts
 import { UnauthenticatedUserError } from '@qnx/errors'
-import { createHandler } from '@qnx/response'
 
-export const authHandler = createHandler({
-  context: async (req) => {
-    const session = await verifyToken(req.get('authorization'))
-    if (!session) throw new UnauthenticatedUserError() // 401
-    return session
-  }
-})
-
-app.get('/me', authHandler(async (req, ctx) => users.findById(ctx.userId)))
-
-app.put('/me', authHandler({ body: updateUser }, async (req, ctx) => {
-  return users.update(ctx.userId, req.body)
-}))
-```
-
-`context` runs before validation, so a request that isn't signed in gets a 401 rather than field errors.
-
-### Write middleware
-
-`apiHandler` also works for middleware. Call `next()` to continue, as in plain Express:
-
-```ts
-export const requireAdmin = apiHandler(async (req, res, next) => {
+export const authenticate = apiHandler(async (req, res, next) => {
   const session = await verifyToken(req.get('authorization'))
-  if (session?.role !== 'admin') throw new ForbiddenError()
+  if (!session) throw new UnauthenticatedUserError() // 401
+  req.auth = session
   next()
 })
 
-app.delete('/users/:id', requireAdmin, apiHandler({ params: userParams }, async (req) => {
+export function getAuth(req: Pick<Request, 'auth'>) {
+  if (!req.auth) throw new UnauthenticatedUserError() // the route has no `authenticate`
+  return req.auth
+}
+
+app.get('/me', authenticate, apiHandler(async (req) => users.findById(getAuth(req).userId)))
+
+app.put('/me', authenticate, apiHandler({ body: updateUser }, async (req) => {
+  return users.update(getAuth(req).userId, req.body)
+}))
+```
+
+`req.auth` is [declared on Express's `Request`](#type-fields-your-middleware-adds). `authenticate` runs before the validation, so a request that isn't signed in gets a 401 rather than field errors.
+
+Anything else a handler needs can be a function too, such as `const team = await loadTeam(req)`. What it throws becomes the response.
+
+### Write middleware
+
+Take `next`, and call it to continue:
+
+```ts
+export const requireAdmin = apiHandler((req, res, next) => {
+  if (getAuth(req).role !== 'admin') throw new ForbiddenError() // 403
+  next()
+})
+
+app.delete('/users/:id', authenticate, requireAdmin, apiHandler({ params: userParams }, async (req) => {
   await users.remove(req.params.id)
 }))
 ```
 
-Without `next()`, middleware in a route sends a 204. In `app.use()` and `router.use()`:
-
-- A function with a `next` parameter must call it, or respond. Until then the request waits, so an authentication check can decide in a callback.
-- So must a function that may pass `next` on, such as `(...args) => checkToken(...args)`, or a bound function that declares no parameters.
-- Any other function, such as `(req) => { req.startedAt = Date.now() }`, continues when it returns nothing. If you use a tracing tool that wraps `next`, such as OpenTelemetry, call `next()` here too: behind a route that called `next()`, such as `app.all('*', auth)`, the function would send a 204 instead.
+`apiHandler` never calls `next()` for you, so a request can't get past a check that hasn't finished. Name every parameter: `(...args) => check(...args)` counts as `(req)`, and sends a 204.
 
 In middleware without `apiHandler`, pass errors to `next`, and `apiErrorHandler` sends them:
 
@@ -417,13 +449,13 @@ import 'express'
 declare global {
   namespace Express {
     interface Request {
-      tenantId?: string
+      auth?: { userId: string; role: 'admin' | 'member' }
     }
   }
 }
 ```
 
-Or annotate the request of one handler: `apiHandler(async (req: TenantRequest) => ...)`. With schemas, use `ValidatedRequest<typeof schemas, TenantRequest>`.
+Or annotate the request of one handler: `apiHandler(async (req: TeamRequest) => ...)`. With schemas, use `ValidatedRequest<typeof schemas, TeamRequest>`.
 
 ## API reference
 
@@ -432,7 +464,6 @@ Or annotate the request of one handler: `apiHandler(async (req: TenantRequest) =
 | Export | Description |
 | --- | --- |
 | `apiHandler(fn)`, `apiHandler(schemas, fn)` | Wraps `fn(req, res, next)` as an Express handler. See [Handlers](#handlers) and [Validation](#validation) |
-| `createHandler({ context })` | Returns a handler like `apiHandler` that calls `fn(req, ctx, res, next)`. See [Give handlers the signed-in user](#give-handlers-the-signed-in-user) |
 | `initializeApiResponse<T>()` | Returns a new `ApiResponse<T>` |
 | `errorApiResponse(res, error)` | Sends the response for any error. For code that has `res` but can't throw or call `next(error)` |
 | `notFoundHandler` | Middleware that sends a 404, "Route not found.". Register it after your routes |
@@ -468,7 +499,6 @@ TypeScript infers these, so you rarely need to import one.
 | `RequestSchemas`, `ValidatedRequest<Schemas, Req>` | The schemas argument, and the request a function receives with those schemas |
 | `StandardSchemaV1` | Any Standard Schema |
 | `ExecuteFun<Req, Res>`, `AsyncHandler` | The function you pass to `apiHandler`, and the Express handler it returns |
-| `ContextExecuteFun<Req, Context, Res>`, `ContextHandler<Context>` | The function you pass to a handler from `createHandler`, and that handler itself |
 
 ## Upgrading from 0.x
 

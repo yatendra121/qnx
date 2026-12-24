@@ -8,7 +8,6 @@ describe('public exports', () => {
             'apiErrorHandler',
             'apiHandler',
             'asyncValidatorHandler',
-            'createHandler',
             'errorApiResponse',
             'initializeApiResponse',
             'notFoundHandler',

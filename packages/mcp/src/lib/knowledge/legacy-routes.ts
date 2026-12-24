@@ -152,7 +152,7 @@ export function analyzeLegacyRoute(code: string): LegacyAnalysis {
         notes.add('`await` needs a promise-based query: use `mysql2/promise`, `pool.promise()` or `util.promisify`.')
     }
     if (/\bres\s*\.\s*(redirect|render|sendFile|download|end|write|set|cookie|setHeader)\s*\(/.test(structure)) {
-        notes.add('Keep other `res` calls such as `redirect`, `render`, `cookie` or `setHeader` as they are, and `return` the result of any that sends a response. Returning nothing would call `next()`.')
+        notes.add('Keep other `res` calls such as `redirect`, `render`, `cookie` or `setHeader` as they are. A function that takes `res` can respond itself, or return the data to send.')
     }
     if (conversions.some(({ becomes }) => becomes.includes('remove this'))) {
         notes.add('Without the catch block, unexpected errors respond 500 with a safe message and are passed to `onServerError`, which logs them with console.error unless you set your own at startup. See get-response-docs { "pattern": "server-error" }.')

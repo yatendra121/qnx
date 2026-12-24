@@ -150,7 +150,7 @@ export function registerBuildApiResponseTool(server: McpServer) {
                 if (customStatusCode !== undefined) apiResponse.setStatusCode(customStatusCode)
                 response = captureResponse((res) => apiResponse.send(res))
                 if (data === undefined && message === undefined) {
-                    notes.push('Returning nothing from a route sends 204 No Content, with no body, instead of this 200 {}.')
+                    notes.push('A function that takes only req and returns nothing sends 204 No Content, with no body, instead of this 200 {}.')
                 }
             } else if (type === 'validation-error') {
                 if (!errors) {

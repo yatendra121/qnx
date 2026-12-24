@@ -1,5 +1,7 @@
+import { EventEmitter } from 'node:events'
 import { createReadStream, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { request as httpRequest } from 'node:http'
+import { get } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
@@ -13,7 +15,6 @@ import { ApiError, UnauthenticatedUserError, NotFoundError } from '@qnx/errors'
 import {
     apiErrorHandler,
     apiHandler,
-    createHandler,
     asyncValidatorHandler,
     initializeApiResponse,
     notFoundHandler,
@@ -113,41 +114,6 @@ describe('apiHandler chain control', () => {
     })
 
     describe('in middleware mounted with use()', () => {
-        it('continues the chain when the function returns nothing', async () => {
-            const app = jsonApp()
-            app.use(
-                apiHandler(async (_req, res) => {
-                    res.locals.user = 'ada'
-                })
-            )
-            app.get('/', (_req, res) => void res.json({ user: res.locals.user }))
-
-            const response = await request(app).get('/')
-
-            expect(response.status).toBe(200)
-            expect(response.body).toEqual({ user: 'ada' })
-        })
-
-        it.each([
-            ['Express 5', express],
-            ['Express 4', express4 as unknown as typeof express]
-        ])('continues after a route that called next(), in %s', async (_, createExpress) => {
-            const app = createExpress()
-            const router = createExpress.Router()
-            app.all(/.*/, (_req, _res, next) => next())
-            app.use(apiHandler(() => undefined))
-            router.use(apiHandler(() => undefined))
-            router.get('/found', (_req, res) => void res.json({ found: true }))
-            router.get(
-                '/nothing',
-                apiHandler(() => undefined)
-            )
-            app.use('/api', router)
-
-            expect((await request(app).get('/api/found')).body).toEqual({ found: true })
-            expect((await request(app).get('/api/nothing')).status).toBe(204)
-        })
-
         it('sends what it throws, and does not continue', async () => {
             const later = vi.fn((_req: Request, res: Response) => void res.json({}))
             const app = jsonApp()
@@ -248,6 +214,162 @@ describe('apiHandler chain control', () => {
 
         expect(response.status).toBe(201)
         expect(response.body).toEqual({ raw: true })
+    })
+})
+
+// The rule the README teaches: a function's parameters show whether it returns the response, can
+// respond itself, or is middleware.
+describe.each([
+    ['Express 5', express],
+    ['Express 4', express4 as unknown as typeof express]
+])("the function's parameters, in %s", (_name, createApp) => {
+    const later = vi.fn((_req: Request, res: Response) => void res.json({ later: true }))
+    beforeEach(() => void later.mockClear())
+
+    it('(req) returns the response: nothing sends 204, as a route and in use()', async () => {
+        const app = createApp()
+        app.delete(
+            '/route',
+            apiHandler(async () => undefined),
+            later
+        )
+        app.use(
+            '/middleware',
+            apiHandler((req) => void req.query),
+            later
+        )
+
+        const responses = [
+            await request(app).delete('/route'),
+            await request(app).get('/middleware')
+        ]
+
+        expect(responses.map(({ status, text }) => [status, text])).toEqual([
+            [204, ''],
+            [204, '']
+        ])
+        expect(later).not.toHaveBeenCalled()
+    })
+
+    it('(req, res) can respond itself: when it returns nothing, nothing is sent for it', async () => {
+        const app = createApp()
+        app.get(
+            '/',
+            apiHandler((_req, res) => void res.status(202)),
+            later
+        )
+
+        await expect(request(app).get('/').timeout(50)).rejects.toThrow(/timeout/i)
+        expect(later).not.toHaveBeenCalled()
+    })
+
+    it('(req, res) can also return the data, with the status and cookies set on res', async () => {
+        const app = createApp()
+        app.post(
+            '/login',
+            apiHandler(async (_req, res) => {
+                res.status(201).cookie('session', 'abc')
+                return { id: 1 }
+            })
+        )
+
+        const response = await request(app).post('/login')
+
+        expect([response.status, response.body]).toEqual([201, { data: { id: 1 } }])
+        expect(response.headers['set-cookie']).toEqual(['session=abc; Path=/'])
+    })
+
+    it('(req, res, next) is middleware: it continues only when it calls next()', async () => {
+        const app = createApp()
+        app.use(
+            apiHandler(async (req, res, next) => {
+                if (!req.get('authorization')) return
+                res.locals.user = 'ada'
+                next()
+            })
+        )
+        app.get('/', (_req, res) => void res.json({ user: res.locals.user }))
+
+        await expect(request(app).get('/').timeout(50)).rejects.toThrow(/timeout/i)
+        const response = await request(app).get('/').set('authorization', 'Bearer x')
+        expect(response.body).toEqual({ user: 'ada' })
+    })
+
+    describe('for a check that decides in a callback', () => {
+        const verify = (token: unknown, callback: (error?: Error) => void) =>
+            void setTimeout(
+                () => callback(token === 'good' ? undefined : new UnauthenticatedUserError()),
+                5
+            )
+        const authenticate: RequestHandler = (req, _res, next) => verify(req.query.token, next)
+
+        async function ask(check: ExecuteFun<Request>, token: string) {
+            const app = createApp()
+            app.use(apiHandler(check))
+            app.get('/', later)
+            app.use(apiErrorHandler)
+            return request(app).get(`/?token=${token}`)
+        }
+
+        it.each<[string, ExecuteFun<Request>]>([
+            ['passes the error to next()', authenticate],
+            [
+                'responds itself',
+                (req, res, next) =>
+                    verify(req.query.token, (error) => {
+                        if (error) res.status(401).end()
+                        else next()
+                    })
+            ],
+            [
+                'has a default for next',
+                (req, res, next = () => undefined) => authenticate(req, res, next)
+            ]
+        ])('waits for the decision when it %s', async (_label, check) => {
+            expect((await ask(check, 'bad')).status).toBe(401)
+            expect(later).not.toHaveBeenCalled()
+            expect((await ask(check, 'good')).body).toEqual({ later: true })
+        })
+
+        // `length` doesn't count these parameters, so the function looks like one that has none.
+        it.each<[string, ExecuteFun<Request>]>([
+            ['(...args)', (...args) => authenticate(...args)],
+            ['(req, ...rest)', (req, ...rest) => authenticate(req, ...rest)],
+            [
+                'a bound (...args)',
+                ((...args: Parameters<RequestHandler>) => authenticate(...args)).bind(null)
+            ],
+            [
+                'arguments',
+                function () {
+                    // eslint-disable-next-line prefer-rest-params
+                    return Reflect.apply(authenticate, undefined, arguments)
+                }
+            ]
+        ])('never lets a request past one that hides next: %s', async (_label, check) => {
+            setResponseOptions({ onServerError: () => undefined })
+
+            expect((await ask(check, 'bad')).status).toBe(204)
+            await sleep(10)
+
+            expect(later).not.toHaveBeenCalled()
+        })
+    })
+
+    it("passes next('route') on", async () => {
+        const app = createApp()
+        app.get(
+            '/',
+            apiHandler((_req, _res, next) => next('route')),
+            later
+        )
+        app.get(
+            '/',
+            apiHandler(() => 'the next route')
+        )
+
+        expect((await request(app).get('/')).body).toEqual({ data: 'the next route' })
+        expect(later).not.toHaveBeenCalled()
     })
 })
 
@@ -437,6 +559,20 @@ describe('apiHandler when the error response cannot be sent', () => {
 
         expect(next).toHaveBeenCalledTimes(1)
         expect(next.mock.calls[0][0]).toBeUndefined()
+    })
+})
+
+describe('apiHandler with a test double for res', () => {
+    it('sends each response when tests share the double', async () => {
+        const res = { status: vi.fn().mockReturnThis(), json: vi.fn(), end: vi.fn() }
+        const run = (func: ExecuteFun) =>
+            apiHandler(func)({ route: {} } as Request, res as unknown as Response, vi.fn())
+
+        await run(() => undefined)
+        await run(() => 'saved')
+
+        expect(res.end).toHaveBeenCalledOnce()
+        expect(res.json).toHaveBeenCalledWith({ data: 'saved' })
     })
 })
 
@@ -709,11 +845,27 @@ describe('apiHandler registration', () => {
         )
     })
 
+    it('rejects a missing function, with and without schemas', () => {
+        for (const args of [[undefined], [{ body: z.object({}) }], [{}, undefined]]) {
+            expect(() => (apiHandler as (...args: unknown[]) => unknown)(...args)).toThrow(
+                new TypeError('apiHandler needs a function to run for each request.')
+            )
+        }
+    })
+
     it('accepts schemas without any part, and a list of functions passed to map', () => {
         expect(apiHandler({}, async () => 1)).toBeTypeOf('function')
         // map also passes the index and the array.
         const functions: Array<() => unknown> = [() => 1, () => 2]
         expect(functions.map(apiHandler as never)).toHaveLength(2)
+    })
+})
+
+describe('apiHandler without schemas', () => {
+    it('calls the function in the same tick as Express, so it can read the request stream', () => {
+        const func = vi.fn()
+        void apiHandler(func)({} as Request, { headersSent: true } as Response, vi.fn())
+        expect(func).toHaveBeenCalledOnce()
     })
 })
 
@@ -804,19 +956,6 @@ describe('apiHandler with responses sent later: sendFile, download and render', 
             expect(response.text).toBe('Hello, Ada!')
         })
 
-        it('does not continue the chain from middleware that sends a file', async () => {
-            const later = vi.fn((_req: Request, res: Response) => res.json({ later: true }))
-            const app = createApp()
-            app.use(apiHandler((_req, res) => res.sendFile(file)))
-            app.use(later)
-
-            const response = await request(app).get('/anything')
-
-            expect(response.status).toBe(200)
-            expect(response.text).toBe('report body')
-            expect(later).not.toHaveBeenCalled()
-        })
-
         it("passes a missing file's error to the error handler", async () => {
             const app = createApp()
             app.get(
@@ -834,35 +973,6 @@ describe('apiHandler with responses sent later: sendFile, download and render', 
                 errorCode: 'not_found'
             })
             expect(response.status).toBe(404)
-        })
-
-        it('sends the file or view, not a value returned after calling the method', async () => {
-            const app = withViews(createApp())
-            app.get(
-                '/file',
-                apiHandler((_req, res) => {
-                    res.sendFile(file)
-                    return true
-                })
-            )
-            app.get(
-                '/download',
-                apiHandler((_req, res) => {
-                    res.download(file, () => undefined)
-                    return initializeApiResponse().setStatusCode(201)
-                })
-            )
-            app.get(
-                '/view',
-                apiHandler((_req, res) => {
-                    res.render('hello', { name: 'Ada' })
-                    return { ok: true }
-                })
-            )
-
-            expect((await request(app).get('/file')).text).toBe('report body')
-            expect((await request(app).get('/download')).text).toBe('report body')
-            expect((await request(app).get('/view')).text).toBe('Hello, Ada!')
         })
 
         it('sends a value returned after the callback ran, such as a default for a missing file', async () => {
@@ -892,42 +1002,6 @@ describe('apiHandler with responses sent later: sendFile, download and render', 
             expect((await request(app).get('/html')).body).toEqual({
                 data: { html: 'Hello, Ada!' }
             })
-        })
-
-        it('waits for a render callback that sends the response later', async () => {
-            const app = createApp()
-            app.engine('txt', (_path, _options, done) => {
-                done(null, '<p>Report</p>')
-            })
-            app.get(
-                '/',
-                apiHandler((_req, res) => {
-                    res.render(file, (_error: Error, html: string) => {
-                        setTimeout(() => res.send(html), 5)
-                    })
-                })
-            )
-
-            const response = await request(app).get('/')
-
-            expect(response.status).toBe(200)
-            expect(response.text).toBe('<p>Report</p>')
-        })
-
-        it('sends what is returned after a call that threw', async () => {
-            const app = createApp()
-            app.get(
-                '/relative',
-                apiHandler((_req, res) => {
-                    try {
-                        return res.sendFile('relative.txt')
-                    } catch {
-                        return 'fallback'
-                    }
-                })
-            )
-
-            expect((await request(app).get('/relative')).body).toEqual({ data: 'fallback' })
         })
 
         it('sends Content-Range with the 416 for a range outside the file', async () => {
@@ -983,10 +1057,6 @@ describe('apiHandler with responses sent later: sendFile, download and render', 
                 })
             )
             app.get(
-                '/nothing',
-                apiHandler((_req, res) => void res.status(202))
-            )
-            app.get(
                 '/throws',
                 apiHandler((_req, res) => {
                     res.status(201)
@@ -1003,7 +1073,6 @@ describe('apiHandler with responses sent later: sendFile, download and render', 
             expect([errors.status, errors.body.errorCode]).toEqual([422, 'unprocessable_entity'])
             // Field errors are never sent as a success.
             expect((await request(app).get('/errors-success')).status).toBe(400)
-            expect((await request(app).get('/nothing')).status).toBe(204)
             expect((await request(app).get('/throws')).status).toBe(409)
         })
 
@@ -1070,36 +1139,20 @@ describe('apiHandler with responses sent later: sendFile, download and render', 
             await closed
         })
 
-        it('closes a returned web stream or fetch Response', async () => {
-            const cancel = vi.fn()
-            const locked = new ReadableStream()
-            locked.getReader()
-            const app = createApp()
-            app.get(
-                '/stream',
-                apiHandler(() => new ReadableStream({ cancel }))
-            )
-            app.get(
-                '/response',
-                apiHandler(() => new Response(new ReadableStream({ cancel })))
-            )
-            app.get(
-                '/locked',
-                apiHandler(() => locked)
-            )
-
-            expect((await request(app).get('/stream')).status).toBe(500)
-            expect((await request(app).get('/response')).status).toBe(500)
-            expect(cancel).toHaveBeenCalledTimes(2)
-            // Can't be cancelled, which must not be an unhandled rejection.
-            expect((await request(app).get('/locked')).status).toBe(500)
-        })
-
         it.each([
             ['fetch Response', () => new Response('secret')],
             ['fetch Response without a body', () => new Response(null)],
             ['Blob', () => new Blob(['secret'])],
-            ['web stream', () => new Blob(['secret']).stream()]
+            ['web stream', () => new Blob(['secret']).stream()],
+            // Packages such as archiver and node-fetch have their own classes for these.
+            [
+                'stream from another package',
+                () => Object.assign(new EventEmitter(), { pipe: () => undefined, path: '/secret' })
+            ],
+            [
+                'Response from another package',
+                () => ({ size: 0, arrayBuffer: async () => new ArrayBuffer(0) })
+            ]
         ])('reports a returned %s as a 500', async (_, create) => {
             const onServerError = vi.fn()
             setResponseOptions({ onServerError })
@@ -1133,10 +1186,6 @@ describe('apiHandler with responses sent later: sendFile, download and render', 
                 '/unexpected',
                 apiHandler(() => Promise.reject(secret).catch((error: unknown) => error))
             )
-            app.get(
-                '/context',
-                createHandler({ context: () => 1 })(() => new NotFoundError())
-            )
 
             const notFound = await request(app).get('/api-error')
             expect(notFound.status).toBe(404)
@@ -1148,7 +1197,6 @@ describe('apiHandler with responses sent later: sendFile, download and render', 
             const invalid = await request(app).get('/zod')
             expect(invalid.status).toBe(400)
             expect(invalid.body.errors).toHaveProperty('name')
-            expect((await request(app).get('/context')).status).toBe(404)
             expect(onServerError).not.toHaveBeenCalled()
 
             const unexpected = await request(app).get('/unexpected')
@@ -1156,6 +1204,36 @@ describe('apiHandler with responses sent later: sendFile, download and render', 
             expect(unexpected.text).not.toContain('secret')
             await vi.waitFor(() => expect(onServerError).toHaveBeenCalledOnce())
             expect(onServerError.mock.calls[0]?.[0]).toBe(secret)
+        })
+
+        it('handles an error returned while a file is still being sent like a thrown one', async () => {
+            const onServerError = vi.fn()
+            setResponseOptions({ onServerError })
+            const error = new Error('audit log is down')
+            const app = createApp()
+            app.get(
+                '/returned',
+                apiHandler((_req, res) => {
+                    res.sendFile(file)
+                    return error
+                })
+            )
+            app.get(
+                '/thrown',
+                apiHandler((_req, res) => {
+                    res.sendFile(file)
+                    throw error
+                })
+            )
+
+            for (const path of ['/returned', '/thrown']) {
+                const response = await request(app).get(path)
+
+                expect([path, response.status]).toEqual([path, 500])
+                await vi.waitFor(() => expect(onServerError).toHaveBeenCalledOnce())
+                expect(onServerError.mock.calls[0]?.[0]).toBe(error)
+                onServerError.mockClear()
+            }
         })
 
         it('reports an error returned after next(), without sending it', async () => {
@@ -1213,33 +1291,17 @@ describe.each([
         return app
     }
 
-    it.each([
-        [400, 'bad_request'],
-        [401, 'unauthorized'],
-        [503, 'service_unavailable'],
-        [599, 'http_599']
-    ])(
-        'sends a status %s set with res.status as an error, not a 204',
-        async (status, errorCode) => {
-            const response = await request(appWith((_req, res) => void res.status(status))).get('/')
-
-            expect([response.status, response.body]).toEqual([status, { errorCode }])
-        }
-    )
-
     it('sends a status set as text, such as one from another API, as plain Express does', async () => {
-        const asText = '404' as unknown as number
-        const nothing = appWith((_req, res) => void (res.statusCode = asText))
-        const data = appWith((_req, res) => {
-            res.statusCode = asText
+        const app = appWith((_req, res) => {
+            res.statusCode = '404' as unknown as number
             return { id: 1 }
         })
 
-        const responses = [await request(nothing).get('/'), await request(data).get('/')]
+        const response = await request(app).get('/')
 
-        expect(responses.map(({ status, body }) => [status, body])).toEqual([
-            [404, { errorCode: 'not_found' }],
-            [404, { data: { id: 1 }, errorCode: 'not_found' }]
+        expect([response.status, response.body]).toEqual([
+            404,
+            { data: { id: 1 }, errorCode: 'not_found' }
         ])
     })
 
@@ -1257,42 +1319,6 @@ describe.each([
             expect(logged()).toEqual([expect.stringMatching(/must be an integer from 200 to 599/)])
         }
     )
-
-    it('does not respond while Express waits to send the 406 of res.format', async () => {
-        // Without apiErrorHandler, Express's own handler sends the 406 once the request has fully
-        // arrived. A 204 sent before that makes it throw outside of any request: the server stops.
-        const app = createExpress()
-        app.post(
-            '/',
-            apiHandler(async (_req, res) => {
-                res.format({ json: () => res.json({ id: 1 }) })
-                await sleep(1)
-            })
-        )
-        const server = app.listen(0)
-        const { port } = server.address() as { port: number }
-
-        const status = await new Promise((resolve, reject) => {
-            const upload = httpRequest({ port, method: 'POST', headers: { Accept: 'text/html' } })
-            upload.on('response', (response) => resolve(response.resume().statusCode))
-            upload.on('error', reject)
-            upload.write('first part')
-            setTimeout(() => upload.end('second part'), 20)
-        })
-        server.close()
-
-        expect(status).toBe(406)
-    })
-
-    it('sends the value returned after a res.format callback chose it', async () => {
-        const app = appWith((_req, res) => {
-            let view = 'full'
-            res.format({ json: () => (view = 'compact') })
-            return { view }
-        })
-
-        expect((await request(app).get('/')).body).toEqual({ data: { view: 'compact' } })
-    })
 
     it('sends all of a large response when the function throws after it', async () => {
         const text = 'x'.repeat(8 * 1024 * 1024)
@@ -1372,6 +1398,118 @@ describe.each([
         expect(logged()).toEqual(['Invalid character in statusMessage'])
     })
 
+    describe('with a middleware that finishes the response later', () => {
+        /** `headersFirst`: compression. Without: a session store, which saves the session first. */
+        function delayedApp(handler: ExecuteFun, headersFirst: boolean, storeError?: Error) {
+            const app = createExpress()
+            app.use((_req, res, next) => {
+                const end = res.end.bind(res) as (...args: unknown[]) => Response
+                res.end = (...args: unknown[]) => {
+                    if (headersFirst) res.flushHeaders()
+                    setTimeout(() => {
+                        res.end = end
+                        if (storeError) next(storeError)
+                        else end(...args)
+                    }, 5)
+                    return res
+                }
+                next()
+            })
+            app.get('/', apiHandler(handler))
+            app.use(notFoundHandler)
+            app.use(apiErrorHandler)
+            return app
+        }
+
+        it.each<[string, ExecuteFun, object]>([
+            ['returned data', () => ({ id: 1 }), { data: { id: 1 } }],
+            ['a returned res', (_req, res) => res.json({ id: 1 }), { id: 1 }],
+            ['res.json without a return', (_req, res) => void res.json({ id: 1 }), { id: 1 }]
+        ])('sends one response for %s', async (_label, handler, body) => {
+            for (const headersFirst of [true, false]) {
+                const response = await request(delayedApp(handler, headersFirst)).get('/')
+
+                expect([response.status, response.body]).toEqual([200, body])
+            }
+            expect(logged()).toEqual([])
+        })
+
+        it('sends the error when the session store fails', async () => {
+            const app = delayedApp(() => 'saved', false, new Error('The store is down.'))
+
+            const response = await request(app).get('/')
+
+            expect([response.status, response.body.errorCode]).toEqual([500, 'server_error'])
+            expect(logged()).toEqual(['The store is down.'])
+        })
+    })
+
+    it('sends the value, not the file, when a function returns one after res.sendFile', async () => {
+        const app = appWith((_req, res) => {
+            res.sendFile(import.meta.filename)
+            return { id: 1 }
+        })
+
+        expect((await request(app).get('/')).body).toEqual({ data: { id: 1 } })
+        await sleep(5)
+        expect(logged()).toEqual([])
+    })
+
+    it('keeps the response another middleware sent while the function ran, such as a 503', async () => {
+        const outcomes: ExecuteFun[] = [
+            () => ({ late: true }),
+            () => undefined,
+            () => {
+                throw new Error('Too late.')
+            }
+        ]
+        for (const outcome of outcomes) {
+            const app = createExpress()
+            app.use((_req, res, next) => {
+                setTimeout(() => res.status(503).json({ message: 'Timed out.' }), 5)
+                next()
+            })
+            app.get(
+                '/',
+                apiHandler(async (req, res, next) => {
+                    await sleep(15)
+                    return outcome(req, res, next)
+                })
+            )
+
+            const response = await request(app).get('/')
+            await sleep(20)
+
+            expect([response.status, response.body]).toEqual([503, { message: 'Timed out.' }])
+        }
+        expect(logged()).toEqual(['Too late.'])
+    })
+
+    it('survives a client that disconnects while the function runs', async () => {
+        let started: () => void = () => undefined
+        const running = new Promise<void>((resolve) => (started = resolve))
+        let finished: (closed: boolean) => void = () => undefined
+        const done = new Promise<boolean>((resolve) => (finished = resolve))
+        const app = appWith(async (_req, res) => {
+            const closed = new Promise((resolve) => res.once('close', resolve))
+            started()
+            await closed
+            setTimeout(() => finished(res.closed), 5)
+            return 'nobody reads this'
+        })
+        const server = app.listen(0)
+
+        const client = get({ port: (server.address() as AddressInfo).port })
+        client.on('error', () => undefined)
+        await running
+        client.destroy()
+        // An unhandled rejection or exception would fail the test run.
+        expect(await done).toBe(true)
+        server.close()
+
+        expect(logged()).toEqual([])
+    })
+
     it('reports an error passed to next() after next()', async () => {
         const app = appWith(
             (_req, _res, next) => {
@@ -1386,170 +1524,6 @@ describe.each([
 
         expect(response.body).toEqual({ data: 'ok' })
         expect(logged()).toEqual(['session store is down'])
-    })
-
-    describe('use() middleware that takes next() and decides in a callback', () => {
-        const verify = (token: unknown, callback: (error?: Error) => void) =>
-            setTimeout(() => callback(token === 'good' ? undefined : new Error('Bad token.')), 5)
-        const withContext = createHandler({ context: () => ({}) })
-        const authenticate: RequestHandler = (req, _res, next) => {
-            verify(req.query.token, (error) =>
-                next(error && new UnauthenticatedUserError('Token expired.'))
-            )
-        }
-
-        it.each([
-            // Wrappers whose `length` doesn't count `next`.
-            ['a wrapper with (...args)', apiHandler((...args) => authenticate(...args))],
-            [
-                'a wrapper with (req, ...rest)',
-                apiHandler((req, ...rest) => authenticate(req, ...rest))
-            ],
-            [
-                'a wrapper with arguments',
-                apiHandler(function () {
-                    // eslint-disable-next-line prefer-rest-params
-                    return Reflect.apply(authenticate, undefined, arguments)
-                })
-            ],
-            [
-                'a wrapper with ({ query }, ...rest)',
-                apiHandler(({ query }, ...rest) => authenticate({ query } as Request, ...rest))
-            ],
-            // A bound function's source can't be read. A method wrapped by a decorator is one.
-            [
-                'a bound wrapper with (...args)',
-                apiHandler(
-                    ((...args: Parameters<RequestHandler>) => authenticate(...args)).bind(null)
-                )
-            ],
-            [
-                'a bound wrapper in createHandler',
-                withContext(
-                    ((...[req, , ...rest]: [Request, unknown, Response, NextFunction]) =>
-                        authenticate(req, ...rest)).bind(null)
-                )
-            ],
-            [
-                'a default value for next',
-                apiHandler((req, res, next = () => undefined) => authenticate(req, res, next))
-            ],
-            [
-                'a wrapper in createHandler',
-                withContext((req, _ctx, ...rest) => authenticate(req, ...rest))
-            ],
-            [
-                'apiHandler, passing an error to next()',
-                apiHandler((req, _res, next) => {
-                    verify(req.query.token, (error) =>
-                        next(error && new UnauthenticatedUserError('Token expired.'))
-                    )
-                })
-            ],
-            [
-                'apiHandler, sending the response itself',
-                apiHandler((req, res, next) => {
-                    verify(req.query.token, (error) => {
-                        if (error) res.status(401).json({ message: 'Token expired.' })
-                        else next()
-                    })
-                })
-            ],
-            [
-                'createHandler',
-                withContext((req, _ctx, _res, next) => {
-                    verify(req.query.token, (error) =>
-                        next(error && new UnauthenticatedUserError('Token expired.'))
-                    )
-                })
-            ]
-        ])('waits for it: %s', async (_label, authenticate) => {
-            const secret = vi.fn((_req: Request, res: Response) => void res.json({ secret: true }))
-            const app = createExpress()
-            // Express leaves req.route set after this route.
-            app.all('/after-route', (_req, _res, next) => next())
-            app.use(authenticate)
-            app.get(['/', '/after-route'], secret)
-            app.use(apiErrorHandler)
-
-            for (const path of ['/', '/after-route']) {
-                const denied = await request(app).get(`${path}?token=bad`)
-                expect([denied.status, denied.body.message]).toEqual([401, 'Token expired.'])
-                expect(secret).not.toHaveBeenCalled()
-
-                const allowed = await request(app).get(`${path}?token=good`)
-                expect(allowed.body).toEqual({ secret: true })
-                expect(secret).toHaveBeenCalledOnce()
-                secret.mockClear()
-            }
-            expect(logged()).toEqual([])
-        })
-
-        it.each([
-            ['no parameters', () => undefined],
-            ['a spread in its body', (req: Request) => void Math.max(...[req.url.length])],
-            ['a rest in a destructured parameter', ({ url, ...rest }: Request) => void [url, rest]],
-            ['a bound method', ((req: Request, res: Response) => void [req, res]).bind(null)]
-        ])('continues for a function without next: %s', async (_label, func) => {
-            const app = createExpress()
-            app.use(apiHandler(func))
-            app.get('/', (_req, res) => void res.json({ reached: true }))
-
-            expect((await request(app).get('/')).body).toEqual({ reached: true })
-        })
-
-        it('does not continue for it when it returns without calling next()', async () => {
-            const secret = vi.fn((_req: Request, res: Response) => void res.json({ secret: true }))
-            const app = createExpress()
-            app.use(
-                apiHandler(async (req, _res, next) => {
-                    if (!req.get('authorization')) return
-                    next()
-                })
-            )
-            app.get('/', secret)
-
-            await expect(request(app).get('/').timeout(50)).rejects.toThrow(/timeout/i)
-            expect(secret).not.toHaveBeenCalled()
-            const response = await request(app).get('/').set('authorization', 'Bearer x')
-            expect(response.body).toEqual({ secret: true })
-        })
-    })
-
-    it('handles an error once when the function passes it to next() and throws it', async () => {
-        const failed = appWith(async (_req, _res, next) => {
-            const error = new Error('Failed.')
-            next(error)
-            throw error
-        })
-        const missing = appWith(async (_req, _res, next) => {
-            const error = new NotFoundError()
-            next(error)
-            next(error)
-            throw error
-        })
-
-        expect((await request(failed).get('/')).status).toBe(500)
-        expect((await request(missing).get('/')).status).toBe(404)
-        await sleep(0)
-
-        expect(logged()).toEqual(['Failed.'])
-    })
-
-    it("does not report next('route') after next()", async () => {
-        const app = appWith(
-            (_req, _res, next) => {
-                next()
-                next('route')
-                next('router')
-            },
-            () => 'ok'
-        )
-
-        expect((await request(app).get('/')).body).toEqual({ data: 'ok' })
-        await sleep(0)
-
-        expect(logged()).toEqual([])
     })
 
     it('finishes a response the function started before next(), without a 404 for it', async () => {

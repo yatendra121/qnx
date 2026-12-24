@@ -113,8 +113,7 @@ These compile and run, but behave differently. Check each one.
 
 | 0.x | 1.0 | What to do |
 | --- | --- | --- |
-| A route handler that returned nothing continued to the next matching route, usually ending in a 404 | It sends `204 No Content` | Return the value to send. Middleware mounted with `app.use()` or `router.use()` still continues, unless it takes `next`: see the next row. Middleware placed in a route before its handler (`router.get('/me', authenticate, handler)`) must call `next()` |
-| Middleware mounted with `app.use()` or `router.use()` that has a `next` parameter, or may pass it on as `(...args) => check(...args)` or a bound function without declared parameters does, continued when it returned without calling `next()`, even if a callback was still checking the request | It waits until the function calls `next()` or responds, as in plain Express | Call `next()`, or remove an unused `next` parameter |
+| A function that returned nothing continued to the next handler. A route usually ended in a 404, and middleware let the request through, even while a callback was still checking it | Only `next()` continues, as in plain Express. Returning nothing sends `204 No Content` from a function that takes only `req`, and sends nothing from one that takes `res` too | Middleware: take `next` and call it, also in `app.use()` and `router.use()`. Otherwise no request gets past it. Route: return the value to send, or call `res.sendStatus(204)` if the function takes `res`. Name every parameter: `(...args)` counts as `(req)` |
 | Unexpected errors sent `serverError` with the stack | Only the `serverErrorMessage` is sent, also in development | Read the details in the server log. `onServerError` receives them, or `console.error` without it |
 | Errors from Express and its middleware, such as malformed JSON, were sent as a 500 | They have their own status, such as 400, 413 or 503 | |
 | Errors could be sent with status 200 through `setErrorCodes` | Errors have their real status | Update clients that only read the body |
@@ -207,24 +206,6 @@ app.use(apiErrorHandler)
 }
 ```
 
-**A context for handlers.** `createHandler({ context })` returns a version of `apiHandler` whose functions receive what `context` returns, such as the signed-in user, as their second argument: `(req, ctx, res, next)`. `context` runs before validation, and what it throws is sent like any other error. `apiHandler` itself is unchanged.
-
-```ts
-import { UnauthenticatedUserError } from '@qnx/errors'
-import { createHandler } from '@qnx/response'
-
-export const handlerWithAuth = createHandler({
-    context: (req) => {
-        const userId = req.get('x-user-id')
-        if (!userId) throw new UnauthenticatedUserError()
-        return { userId }
-    }
-})
-
-// ctx is { userId: string }
-export const profile = handlerWithAuth((req, ctx) => ({ id: ctx.userId }))
-```
-
 **Response options.** `setResponseOptions` replaces `setCallback`:
 
 | Option | What it does |
@@ -304,6 +285,42 @@ app.use(notFoundHandler)
 app.use(apiErrorHandler)
 ```
 
+### If you used an earlier 1.0 beta
+
+Two things changed in handlers after 1.0.0-beta.6.
+
+**Only `next()` continues.** Up to beta.6, middleware in `app.use()` and `router.use()` continued when it returned nothing, and a route that takes `res` sent a 204 when it returned nothing. See the first row of [Behaviour that changed without an error](#behaviour-that-changed-without-an-error).
+
+**`createHandler` was removed**, with its types `ContextHandler` and `ContextExecuteFun`. Call the function that reads the context in the handler:
+
+| Up to beta.6 | Now |
+| --- | --- |
+| `handlerWithAuth(async (req, ctx) => findUser(ctx.userId))` | `apiHandler(async (req) => findUser(getAuth(req).userId))` |
+| `handlerWithAuth({ params }, async (req, ctx) => findOrder(ctx, req.params.id))` | `apiHandler({ params }, async (req) => findOrder(getAuth(req), req.params.id))` |
+
+To keep handlers that take `ctx`, define the helper in your app. A handler without schemas passes `{}`:
+
+```ts
+import type { Request } from 'express'
+import { UnauthenticatedUserError } from '@qnx/errors'
+import { apiHandler } from '@qnx/response'
+import type { RequestSchemas, ValidatedRequest } from '@qnx/response'
+
+// The function you passed to createHandler as `context`
+function getAuth(req: Pick<Request, 'headers'>) {
+    const userId = req.headers['x-user-id']
+    if (typeof userId !== 'string') throw new UnauthenticatedUserError()
+    return { userId }
+}
+
+export const handlerWithAuth = <Schemas extends RequestSchemas>(
+    schemas: Schemas,
+    func: (req: ValidatedRequest<Schemas>, ctx: ReturnType<typeof getAuth>) => unknown
+) => apiHandler(schemas, (req) => func(req, getAuth(req)))
+```
+
+`context` ran before the validation, and `getAuth` now runs after it. To send the 401 first, check who sent the request in a middleware before the handler, as [the README](packages/response/README.md#give-handlers-the-signed-in-user) shows.
+
 ## @qnx/client
 
 The classes and types keep their names, and the package still only reads a response body you already have. It doesn't fetch.
@@ -346,7 +363,7 @@ Install it with `npm install @qnx/pino pino`. See [its README](packages/pino/REA
 
 1. Install `@qnx/response` and `@qnx/errors` 1.0 together, on Node.js 18 or later.
 2. Fix what TypeScript reports, using the "Code that no longer works" tables.
-3. Find route handlers that return nothing, and middleware placed in a route before its handler, and check them against the 204 change. Check that middleware with a `next` parameter calls it.
+3. Find the functions you pass to `asyncValidatorHandler` that return nothing. Middleware has to take `next` and call it, and a route that takes `res` has to respond.
 4. Replace `setCallback` with `setResponseOptions({ onServerError })`, or with `@qnx/pino`'s `logServerError`.
 5. Check clients that read `error`, `errorCode` or the status of error responses, and clients that relied on errors sent with status 200.
 6. Upgrade `@qnx/client` in the frontend, and handle `getErrors()` returning `{}` and the optional `getMessage()`.

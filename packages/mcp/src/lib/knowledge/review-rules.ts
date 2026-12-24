@@ -81,15 +81,16 @@ export const reviewRules: Rule[] = [
         package: 'response',
         check(source, report) {
             for (const { index, body } of handlerBlocks(source)) {
-                const responds = has(body, /\breturn\b/) || has(body, /\bres\s*\./) || has(body, /\bnext\s*\(/)
+                // Setting res.locals isn't a response.
+                const responds = has(body, /\breturn\b/) || has(body, /\bres\s*\.(?!\s*locals\b)/) || has(body, /\bnext\s*\(/)
                 const endsWithThrow = /\bthrow\b[^;]*;?\s*$/.test(body.trim())
                 if (!responds && !endsWithThrow) {
                     report(index, {
                         rule: 'handler-returns-nothing',
                         package: RESPONSE,
                         severity: 'info',
-                        problem: 'This handler never returns or responds. With @qnx/response 1.0, a route answers 204 No Content with no body, and app.use()/router.use() middleware continues to the next handler, unless it has a next parameter: then the request waits until it calls next(). Before 1.0 it called next(), and the client usually got an HTML 404 even though the work was done.',
-                        fix: "Fine for a DELETE or middleware. If the client expects a body, return a value, such as initializeApiResponse().setMessage('Done.').",
+                        problem: 'This handler never returns a value, responds or calls next(). With @qnx/response 1.0, a function that takes only req answers 204 No Content with no body, also in app.use(), and one that takes res leaves the request waiting. Before 1.0 it continued to the next handler: a route usually ended in an HTML 404 even though the work was done.',
+                        fix: "In middleware, take next and call it. Fine for a DELETE that takes only req. If the client expects a body, return a value, such as initializeApiResponse().setMessage('Done.').",
                         docs: 'get-response-docs { "pattern": "handler-return-values" }'
                     })
                 }

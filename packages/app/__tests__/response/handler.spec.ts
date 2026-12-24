@@ -289,7 +289,7 @@ describe('Response Integration Testing for 1.0 features', function () {
         expect(response.text).toEqual('')
     })
 
-    it('continues after use() middleware that returns nothing', async function () {
+    it('continues after use() middleware that calls next()', async function () {
         const allowed = await request(app).get('/account/me').set('Authorization', 'Bearer test')
         expect(allowed.status).toEqual(200)
         expect(allowed.body).toEqual({ data: { user: 'test' } })

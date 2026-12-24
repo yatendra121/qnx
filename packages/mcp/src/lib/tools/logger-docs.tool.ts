@@ -73,11 +73,11 @@ setResponseOptions({ onServerError: logServerError })
 import { apiHandler } from '@qnx/response'
 import { addLogContext } from '@qnx/winston'
 
-// Mounted with app.use(), so returning nothing continues to the next handler.
 app.use(
-    apiHandler(async (req) => {
+    apiHandler(async (req, _res, next) => {
         req.auth = await verifyToken(req.get('authorization'))
         addLogContext({ userId: req.auth.userId })
+        next()
     })
 )
 \`\`\`
