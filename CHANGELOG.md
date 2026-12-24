@@ -1,3 +1,13 @@
+## 1.0.0-beta.7 (2026-12-24)
+
+### 🩹 Fixes
+
+- @qnx/response: a function's parameters now decide what apiHandler does, as in plain Express. (req) returns the response, and returning nothing sends a 204. (req, res) can also respond itself, now or later in a callback. (req, res, next) is middleware and has to call next(). Security: middleware mounted with use() no longer continues by itself, which let requests past a login check that decided in a callback. Breaking: use() middleware must call next(), a function that takes res must respond or return a value, and createHandler is removed with its types ContextHandler and ContextExecuteFun (read the user with a function such as getAuth(req) instead). The exposeServerError option is removed too, here and from the @qnx/client types: the details of an unexpected error are only in the server log. mapError also receives ZodErrors and Express's own errors, and an ApiResponse subclass's own properties are no longer sent (use setAdditional). Fixes: errors from Express's middleware keep their 5xx status, such as a 503 for a timeout, late errors reach onServerError, and leftover stream headers no longer break an error response. Every handler that compiles in plain Express also compiles in apiHandler, and each of req.params is a string without a schema. The guide to every change is BREAKING_CHANGES.md ([709d4d6](https://github.com/yatendra121/qnx/commit/709d4d6))
+
+### ❤️ Thank You
+
+- yatendra121
+
 ## 1.0.0-beta.6 (2026-12-22)
 
 ### 🩹 Fixes
