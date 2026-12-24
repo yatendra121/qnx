@@ -319,7 +319,32 @@ describe('body-parser errors', () => {
         expect(response.headers).not.toHaveProperty('x-broken')
     })
 
-    it('treats a 5xx http-error as an unexpected error', async () => {
+    it('sends a 5xx http-error, such as the 503 of connect-timeout, with its own status, and logs it', async () => {
+        const onServerError = vi.fn()
+        setResponseOptions({ onServerError })
+        const timeout = Object.assign(new Error('Response timeout'), {
+            status: 503,
+            expose: false,
+            headers: { 'Retry-After': '30' }
+        })
+        const app = appThrowing(() => timeout)
+
+        const response = await request(app).get('/')
+
+        expect([response.status, response.body]).toEqual([
+            503,
+            {
+                message: 'Service Unavailable',
+                error: 'Service Unavailable',
+                errorCode: 'service_unavailable'
+            }
+        ])
+        expect(response.headers['retry-after']).toBe('30')
+        await vi.waitFor(() => expect(onServerError).toHaveBeenCalledOnce())
+        expect(onServerError.mock.calls[0]?.[0]).toBe(timeout)
+    })
+
+    it('treats a 500 http-error as an unexpected error', async () => {
         const { status, body } = await get(() =>
             Object.assign(new Error('stream encoding should not be set'), {
                 status: 500,
@@ -327,8 +352,21 @@ describe('body-parser errors', () => {
             })
         )
         expect(status).toBe(500)
-        expect(body.errorCode).toBe('server_error')
+        expect(body).toEqual({
+            message: 'Something went wrong. Please try again.',
+            error: 'Something went wrong. Please try again.',
+            errorCode: 'server_error'
+        })
     })
+
+    it.each([600, 399, 200])(
+        'sends a 500 for an http-error with the status %s, which no error has',
+        async (status) => {
+            const error = Object.assign(new Error('Odd.'), { status, expose: true })
+
+            expect((await get(() => error)).status).toBe(500)
+        }
+    )
 })
 
 describe("a URL parameter that can't be decoded", () => {

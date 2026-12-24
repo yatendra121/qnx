@@ -27,7 +27,7 @@ export interface ResponseOptions {
     onServerError?: ServerErrorHandler | null | undefined
     /**
      * Converts errors that aren't an `ApiError`, so handlers don't need try/catch for them. It
-     * comes before the rules for ZodErrors and Express's 4xx errors, so it can change those too.
+     * comes before the rules for ZodErrors and Express's own errors, so it can change those too.
      * Pass `null` to remove it. If it throws, the original error is handled as without it.
      */
     mapError?: ErrorMapper | null | undefined

@@ -94,7 +94,7 @@ TypeScript reports each of these. In JavaScript, a removed function is `undefine
 | 0.x | 1.0 |
 | --- | --- |
 | `apiResponse.response(res)` | `apiResponse.send(res)` |
-| `setCallback({ logger: { serverError } })` | `setResponseOptions({ onServerError: (error, req) => ... })` |
+| `setCallback({ logger: { serverError } })`, `callbackObj` | `setResponseOptions({ onServerError: (error, req) => ... })` |
 | `setResponseOptions({ exposeServerError })` | Delete it; JavaScript ignores it. An unexpected error's details are never sent: read them in the server log |
 | `invalidValueApiResponse(res, key, message)`, `throwInvalidValueApiResponse(key, message)` | `throw new InvalidValueError(message, { key })` |
 | `invalidApiResponse(res, errors)` | `throw new ValidationError('Validation failed', { errors })`, or `errorApiResponse(res, ...)` outside a handler |
@@ -116,6 +116,7 @@ These compile and run, but behave differently. Check each one.
 | A route handler that returned nothing continued to the next matching route, usually ending in a 404 | It sends `204 No Content` | Return the value to send. Middleware mounted with `app.use()` or `router.use()` still continues, unless it takes `next`: see the next row. Middleware placed in a route before its handler (`router.get('/me', authenticate, handler)`) must call `next()` |
 | Middleware mounted with `app.use()` or `router.use()` that has a `next` parameter, or may pass it on as `(...args) => check(...args)` or a bound function without declared parameters does, continued when it returned without calling `next()`, even if a callback was still checking the request | It waits until the function calls `next()` or responds, as in plain Express | Call `next()`, or remove an unused `next` parameter |
 | Unexpected errors sent `serverError` with the stack | Only the `serverErrorMessage` is sent, also in development | Read the details in the server log. `onServerError` receives them, or `console.error` without it |
+| Errors from Express and its middleware, such as malformed JSON, were sent as a 500 | They have their own status, such as 400, 413 or 503 | |
 | Errors could be sent with status 200 through `setErrorCodes` | Errors have their real status | Update clients that only read the body |
 | A thrown `ServerError` wasn't passed to the logger | Every 5xx goes to `onServerError` | Remove your own logging of `ServerError`s, or they're logged twice |
 | `.setAdditional()` replaced the fields of an earlier call | It adds to them | |

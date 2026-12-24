@@ -16,10 +16,10 @@ import { responseOptions } from './options'
  * 2. The `mapError` option, when it returns an `ApiError`. It comes before the rules below, so it
  *    can change them.
  * 3. A ZodError: 400 with the field errors, like a `ValidationError`.
- * 4. A 4xx error from Express or its middleware (http-errors), such as body-parser's malformed JSON
- *    (400), body too large (413) or a malformed URL parameter (400). A message that isn't safe to
- *    show (`expose: false`), such as a missing file's path from `res.sendFile`, is replaced by the
- *    status text.
+ * 4. An error from Express or its middleware (http-errors): its status and message. Examples are
+ *    malformed JSON (400), a body that is too large (413), a malformed URL parameter (400) and a
+ *    timeout (503). A message that isn't safe to show (`expose: false`), such as a missing file's
+ *    path from `res.sendFile`, is replaced by the status text.
  * 5. Anything else: 500, like a `ServerError`, with the `serverErrorMessage` option.
  *
  * Every 5xx, including a thrown `ServerError`, is passed to `onServerError` (or `console.error`
@@ -29,8 +29,8 @@ import { responseOptions } from './options'
  *
  * Headers that describe the content the handler meant to send (`Content-Type`,
  * `Content-Disposition`, `ETag` and the like) are removed, and `Cache-Control` becomes `no-store`;
- * others, such as CORS headers, are kept. Headers that a 4xx error from Express or its middleware
- * asks for, such as `WWW-Authenticate`, are added. If the response has already started, the error can't
+ * others, such as CORS headers, are kept. Headers that an error from Express or its middleware asks
+ * for, such as `WWW-Authenticate`, are added. If the response has already started, the error can't
  * be sent: it is passed to `onServerError`, and an unfinished response is closed.
  *
  * @param response - The Express response object to send the response with.
@@ -151,7 +151,7 @@ function describeError(error: unknown, req: ExRequest | undefined): ErrorReply {
             )
             return describeApiError(new ValidationError('Validation failed.', { errors }))
         }
-        if (isClientHttpError(error)) {
+        if (isHttpError(error)) {
             // An error that isn't safe to show, such as a missing file from res.sendFile, whose
             // message has its path on the server, gets its status text: "Not Found".
             return {
@@ -177,11 +177,9 @@ function describeError(error: unknown, req: ExRequest | undefined): ErrorReply {
 function describeApiError(error: ApiError): ErrorReply {
     const { status, errors, code } = error
     const fieldMessage = error instanceof ValidationError && errors ? firstError(errors) : undefined
-    // `status` is read-only, but `Object.assign(error, upstreamBody)` can still overwrite it. Sent
-    // as a 200, the error would tell the client that the request succeeded.
-    const isErrorStatus = Number.isInteger(status) && status >= 400 && status <= 599
     return {
-        status: isErrorStatus ? status : 500,
+        // `status` is read-only, but `Object.assign(error, upstreamBody)` can still overwrite it.
+        status: isErrorStatus(status) ? status : 500,
         message: fieldMessage ?? error.message,
         errors,
         code
@@ -237,29 +235,31 @@ function mapError(error: unknown, req: ExRequest | undefined): ApiError | undefi
 }
 
 /**
- * A 4xx error from http-errors, which Express and its middleware use. body-parser throws these
- * for malformed JSON (400) and bodies over the limit (413), and `res.sendFile` passes one to
- * `next` for a missing file (404). Their `expose` says whether the message is safe to show; other
- * libraries' errors with a `status`, such as an HTTP client's for an upstream 404, have no
- * `expose` and stay a 500.
+ * An error from http-errors, which Express and its middleware use: body-parser for malformed JSON
+ * (400) and bodies over the limit (413), `res.sendFile` for a missing file (404), connect-timeout
+ * for a slow request (503). Their `expose` says whether the message is safe to show; other
+ * libraries' errors with a `status`, such as an HTTP client's for an upstream 404, have no `expose`
+ * and stay a 500. An http-error with a 500 is an unexpected error like any other.
  *
  * The exception is a URL parameter that can't be decoded, such as `/users/%ZZ`: Express sets a
  * `status` of 400 on the URIError, but no `expose`. Its message only quotes the parameter. A
  * URIError from your own code has no `status`, and stays a 500.
  */
-function isClientHttpError(
+function isHttpError(
     error: unknown
 ): error is { status: number; message: string; expose?: boolean; headers?: unknown } {
     return (
         isObject(error) &&
         (typeof error.expose === 'boolean' || error instanceof URIError) &&
-        // An integer: any other status would make the error response itself throw.
-        typeof error.status === 'number' &&
-        Number.isInteger(error.status) &&
-        error.status >= 400 &&
-        error.status < 500 &&
+        isErrorStatus(error.status) &&
+        error.status !== 500 &&
         typeof error.message === 'string'
     )
+}
+
+/** Sent with any other status, an error would look like a success, or the response would throw. */
+function isErrorStatus(status: unknown): status is number {
+    return typeof status === 'number' && Number.isInteger(status) && status >= 400 && status <= 599
 }
 
 /** The part of a ZodError this package reads, so it needs no zod types. */
@@ -287,26 +287,6 @@ function isObject(value: unknown): value is { readonly [key: PropertyKey]: unkno
     return (typeof value === 'object' && value !== null) || typeof value === 'function'
 }
 
-/** A string property of a thrown value, or undefined. A getter that throws gives undefined. */
-function readString(value: unknown, key: string): string | undefined {
-    if (!isObject(value)) return undefined
-    try {
-        const property = value[key]
-        return typeof property === 'string' ? property : undefined
-    } catch {
-        return undefined
-    }
-}
-
-/** `String(value)`, which throws for an object without a prototype or with a throwing `toString`. */
-function describeValue(value: unknown): string {
-    try {
-        return String(value)
-    } catch {
-        return Object.prototype.toString.call(value)
-    }
-}
-
 /**
  * The value `onServerError` receives, which is typed as an `Error`. A thrown primitive or plain
  * object becomes an Error with the original as its `cause`, so a logger reading `error.stack`
@@ -314,5 +294,13 @@ function describeValue(value: unknown): string {
  */
 function toError(error: unknown): Error {
     if (error instanceof Error) return error
-    return new Error(readString(error, 'message') ?? describeValue(error), { cause: error })
+    let message: string
+    try {
+        const own = isObject(error) ? error.message : undefined
+        message = typeof own === 'string' ? own : String(error)
+    } catch {
+        // Such as a getter that throws, or an object without a prototype, which has no toString.
+        message = Object.prototype.toString.call(error)
+    }
+    return new Error(message, { cause: error })
 }

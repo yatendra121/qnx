@@ -287,7 +287,7 @@ export class PaymentRequiredError extends ApiError {
 | From `@qnx/errors`, or your own `ApiError` class | Its status, message, code and field errors |
 | One that [`mapError`](#convert-errors-from-other-libraries) converts | That error's response |
 | A ZodError | 400 `validation_failed` with field errors |
-| A 4xx from Express or its middleware | Its own status: 400 for malformed JSON, 413 for a body that is too large, 404 for a missing file |
+| From Express or its middleware | Its own status: 400 for malformed JSON, 413 for a body that is too large, 404 for a missing file, 503 for a timeout |
 | Anything else | 500 `server_error` with a general message. The details go to [`onServerError`](#log-server-errors) |
 
 An error thrown after the response was sent, or after `next()` was called, can't reach the client. It goes to `onServerError` instead.
@@ -318,7 +318,7 @@ The client never gets the details of an unexpected error, so the log is where to
 
 ### Convert errors from other libraries
 
-A database or upload error is a 500 by default. Turn the ones a client can fix into an `ApiError`, and return `undefined` for the rest:
+Errors from other libraries, such as a database, multer or express-jwt, are a 500 by default, even with a `status` of their own. Turn the ones a client can fix into an `ApiError`, and return `undefined` for the rest:
 
 ```ts
 import { ConflictError } from '@qnx/errors'
