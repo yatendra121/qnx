@@ -1,3 +1,13 @@
+## 1.0.0-beta.8 (2026-12-25)
+
+### 🩹 Fixes
+
+- @qnx/response: the README now says that validated params reach only the later handlers of the same route, because Express sets req.params again for each route. The parsed body and query reach every later handler, as before. No code changes since 1.0.0-beta.7 ([2ea51eb](https://github.com/yatendra121/qnx/commit/2ea51eb))
+
+### ❤️ Thank You
+
+- yatendra121
+
 ## 1.0.0-beta.7 (2026-12-24)
 
 ### 🩹 Fixes
