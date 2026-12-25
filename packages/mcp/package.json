@@ -2,7 +2,7 @@
   "name": "@qnx/mcp",
   "description": "MCP server for qnx ecosystem",
   "author": "Yatendra Kushwaha <https://github.com/yatendra121>",
-  "version": "0.8.19",
+  "version": "1.0.0-beta.8",
   "license": "MIT",
   "funding": "https://github.com/sponsors/yatendra121",
   "homepage": "https://github.com/yatendra121/qnx/tree/main/packages/mcp",
@@ -31,6 +31,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "@qnx/client": "workspace:*",
     "@qnx/crypto": "workspace:*",
     "@qnx/errors": "workspace:*",
     "@qnx/response": "workspace:*",

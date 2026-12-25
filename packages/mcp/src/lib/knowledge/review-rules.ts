@@ -23,10 +23,10 @@ interface Rule {
 
 const has = (text: string, pattern: RegExp) => pattern.test(text)
 
-/** Finds each function body passed to asyncValidatorHandler. */
+/** Finds each function body passed to apiHandler, or to asyncValidatorHandler, its old name. */
 function handlerBlocks({ structure }: MaskedSource) {
     const blocks: { index: number; start: number; end: number; body: string }[] = []
-    for (const match of limitedMatches(structure, /\basyncValidatorHandler\s*(?:<[^>]{0,200}>)?\s*\(/g)) {
+    for (const match of limitedMatches(structure, /\b(?:apiHandler|asyncValidatorHandler)\s*(?:<[^>]{0,200}>)?\s*\(/g)) {
         const open = match.index + match[0].length - 1
         const close = findClosingParen(structure, open)
         if (close === -1) continue
@@ -58,20 +58,39 @@ const LOG = '@qnx/log'
 
 const LEGACY_ROUTE = /\b(?:app|router)\s*\.\s*(?:get|post|put|patch|delete)\s*\(\s*[^,]{1,300},\s*(?:async\s*)?(?:\([^)]{0,100}\bres\b[^)]{0,100}\)|function\s*\([^)]{0,100}\bres\b[^)]{0,100}\))/g
 
+const removedResponseFixes: Record<string, string> = {
+    throwInvalidValueApiResponse:
+        'Throw InvalidValueError from @qnx/errors: throw new InvalidValueError(message, { key }). It sends the same response.',
+    invalidValueApiResponse:
+        'Throw InvalidValueError from @qnx/errors, or return errorApiResponse(new InvalidValueError(message, { key })).',
+    invalidApiResponse:
+        'Throw ValidationError from @qnx/errors with the field errors, or return errorApiResponse(error).',
+    serverErrorApiResponse:
+        'Throw ServerError from @qnx/errors, or return errorApiResponse(new ServerError(message)).',
+    unauthenticateApiResponse: 'Throw UnauthenticatedUserError from @qnx/errors.',
+    resourceRoute:
+        "Register each route explicitly: router.get('/', apiHandler(list)), router.post(...), and so on.",
+    errorFormatter: 'Field errors are a plain { field: string[] } object now; build it directly.',
+    setCallback: 'Return a value, or call res yourself, from the apiHandler function.',
+    setServerError:
+        'Throw ServerError. To log errors, set the onServerError option with setResponseOptions.'
+}
+
 export const reviewRules: Rule[] = [
     {
         package: 'response',
         check(source, report) {
             for (const { index, body } of handlerBlocks(source)) {
-                const responds = has(body, /\breturn\b/) || has(body, /\bres\s*\./) || has(body, /\bnext\s*\(/)
+                // Setting res.locals isn't a response.
+                const responds = has(body, /\breturn\b/) || has(body, /\bres\s*\.(?!\s*locals\b)/) || has(body, /\bnext\s*\(/)
                 const endsWithThrow = /\bthrow\b[^;]*;?\s*$/.test(body.trim())
                 if (!responds && !endsWithThrow) {
                     report(index, {
                         rule: 'handler-returns-nothing',
                         package: RESPONSE,
-                        severity: 'error',
-                        problem: 'This handler never returns or responds. It calls next() when it finishes, and if no later route matches, the client gets an HTML 404, even though the work was done.',
-                        fix: 'Return a value, such as initializeApiResponse().setMessage(\'Done.\'). Ignore this only if it is middleware meant to continue to the next handler.',
+                        severity: 'info',
+                        problem: 'This handler never returns a value, responds or calls next(). With @qnx/response 1.0, a function that takes only req answers 204 No Content with no body, also in app.use(), and one that takes res leaves the request waiting. Before 1.0 it continued to the next handler: a route usually ended in an HTML 404 even though the work was done.',
+                        fix: "In middleware, take next and call it. Fine for a DELETE that takes only req. If the client expects a body, return a value, such as initializeApiResponse().setMessage('Done.').",
                         docs: 'get-response-docs { "pattern": "handler-return-values" }'
                     })
                 }
@@ -87,8 +106,8 @@ export const reviewRules: Rule[] = [
                         rule: 'plain-error-reaches-client',
                         package: RESPONSE,
                         severity: 'warning',
-                        problem: 'A plain Error thrown here is sent to the client with its message and full stack trace, in every environment.',
-                        fix: 'Throw ServerError or ApiError from @qnx/errors with a message that is safe to show, and log the details on the server.',
+                        problem: 'A plain Error thrown here is an unexpected error: the client gets a 500 with the generic serverErrorMessage, never this message.',
+                        fix: 'Throw an error from @qnx/errors with the right status and a message that is safe to show, such as NotFoundError, ConflictError or ServerError.',
                         docs: 'get-response-docs { "pattern": "server-error" }'
                     })
                 })
@@ -98,14 +117,15 @@ export const reviewRules: Rule[] = [
     {
         package: 'response',
         check({ structure }, report) {
-            forEachMatch(structure, /\b(throwInvalidValueApiResponse|invalidValueApiResponse)\s*\(/g, (match) => {
-                report(match.index, {
+            forEachMatch(structure, /\b(throwInvalidValueApiResponse|invalidValueApiResponse|invalidApiResponse|serverErrorApiResponse|unauthenticateApiResponse|resourceRoute|errorFormatter)\s*\(|\.\s*(setCallback|setServerError)\s*\(/g, (match) => {
+                    const name = match[1] ?? match[2]
+                    report(match.index, {
                     rule: 'deprecated-response-helper',
                     package: RESPONSE,
-                    severity: 'info',
-                    problem: `${match[1]} is deprecated.`,
-                    fix: 'Throw InvalidValueError from @qnx/errors: throw new InvalidValueError(message, { key }). It sends the same response.',
-                    docs: 'get-response-docs { "pattern": "invalid-value" }'
+                    severity: 'error',
+                    problem: `${name} was removed in @qnx/response 1.0.0.`,
+                    fix: removedResponseFixes[name] ?? 'See the 1.0 upgrade guide.',
+                    docs: 'get-response-docs { "pattern": "api-reference" }'
                 })
             })
         }
@@ -113,7 +133,7 @@ export const reviewRules: Rule[] = [
     {
         package: 'response',
         check({ noComments }, report) {
-            if (has(noComments, /@qnx\/response/) || has(noComments, /asyncValidatorHandler/)) {
+            if (has(noComments, /@qnx\/response/) || has(noComments, /\b(?:apiHandler|asyncValidatorHandler)\b/)) {
                 forEachMatch(noComments, LEGACY_ROUTE, (match) => {
                     report(match.index, {
                         rule: 'route-without-async-handler',
@@ -129,34 +149,21 @@ export const reviewRules: Rule[] = [
     },
     {
         package: 'errors',
-        check({ noComments, structure }, report) {
-            forEachMatch(structure, /\bnew\s+UnauthenticatedUserError\s*\(\s*\S/g, (match) => {
-                // Ignores a generic message, which loses nothing by not being sent.
-                const text = noComments.slice(match.index, noComments.indexOf('\n', match.index))
-                if (!/\(\s*['"`](unauthenticated|not authenticated)['"`]/i.test(text)) {
-                    report(match.index, {
-                        rule: 'unauthenticated-message-not-sent',
-                        package: ERRORS,
-                        severity: 'info',
-                        problem: 'This message never reaches the client. The body is always { errorCode: "unauthenticated", message: "Unauthenticated" }.',
-                        fix: 'If the client needs this text, use throw new ApiError(message, 401). Otherwise, this is fine.',
-                        docs: 'get-error-class-docs { "errorClass": "http-responses" }'
-                    })
-                }
-            })
-        }
-    },
-    {
-        package: 'errors',
         check({ structure }, report) {
-            forEachMatch(structure, /\.\s*setError\s*\([^;]{0,500}?\)\s*\.\s*setError\s*\(/g, (match) => {
-                report(match.index, {
-                    rule: 'set-error-replaces-others',
-                    package: ERRORS,
-                    severity: 'error',
-                    problem: 'On ApiResponseErrorsValue, setError replaces everything collected so far, including other fields, so only the last call is kept.',
-                    fix: 'Use addError to collect several errors.',
-                    docs: 'get-error-class-docs { "errorClass": "ApiResponseErrorsValue" }'
+            forEachMatch(structure, /\b(ApiResponseErrorsValue|setErrorCodes|errorCodes)\b/g, (match) => {
+                    report(match.index, {
+                        rule: 'removed-errors-api',
+                        package: ERRORS,
+                        severity: 'error',
+                        problem: `${match[1]} was removed in @qnx/errors 1.0.0.`,
+                        fix:
+                            match[1] === 'ApiResponseErrorsValue'
+                                ? "Build a plain object of field errors, { email: ['Email is taken.'] }, and pass it to ValidationError or ApiError's errors option."
+                                : 'Status codes are fixed per class. For another status, throw ApiError with { status } or a subclass of it.',
+                        docs:
+                            match[1] === 'ApiResponseErrorsValue'
+                                ? 'get-error-class-docs { "errorClass": "ApiResponseErrorsValue" }'
+                                : 'get-error-class-docs { "errorClass": "all" }'
                 })
             })
         }
@@ -169,8 +176,8 @@ export const reviewRules: Rule[] = [
                     rule: 'client-get-error-check',
                     package: CLIENT,
                     severity: 'error',
-                    problem: 'getError() is only set on validation responses. It is undefined on real 401, 409 and 500 responses, so this check treats them as successes.',
-                    fix: 'Check response.ok or the status, then read getError() ?? getMessage().',
+                    problem: 'getError() is undefined for an error sent without a message, such as setStatusCode(500) alone, and for a body that is not from @qnx/response, so this check can treat a failure as a success.',
+                    fix: 'Decide from the status (res.ok), or from getErrorCode(): every @qnx/response error body has one. Then read the body with ApiSuccessResponse or ApiErrorResponse.',
                     docs: 'get-client-docs { "topic": "handling-responses" }'
                 })
             })
@@ -185,7 +192,7 @@ export const reviewRules: Rule[] = [
                     package: CLIENT,
                     severity: 'error',
                     problem: 'A message-only success, such as a DELETE responding { message: "Deleted." }, has no data, so this check treats it as a failure.',
-                    fix: 'Check response.ok or the status.',
+                    fix: 'Decide from the status (res.ok), then read the body with ApiSuccessResponse or ApiErrorResponse from @qnx/client: a message-only success has getData() undefined.',
                     docs: 'get-client-docs { "topic": "handling-responses" }'
                 })
             })
@@ -205,7 +212,7 @@ export const reviewRules: Rule[] = [
                         package: CLIENT,
                         severity: 'error',
                         problem: 'This JSON body has no Content-Type header, so express.json() skips it, req.body is undefined, and validation fails with "expected object, received undefined".',
-                        fix: 'Add headers: { \'Content-Type\': \'application/json\' }.',
+                        fix: "Add headers: { 'Content-Type': 'application/json' }.",
                         docs: 'get-client-docs { "topic": "handling-responses" }'
                     })
                 }
@@ -215,14 +222,15 @@ export const reviewRules: Rule[] = [
     {
         package: 'winston',
         check({ structure }, report) {
-            forEachMatch(structure, /\b(?:logger|log)\s*\.\s*(?:error|warn|info|http|verbose|debug|silly)\s*\([^;{}]{0,500}\{[^{}]{0,500}?\b(?:(?:error|err|e|exception)\s*[,}]|(?:error|err|exception)\s*:\s*(?:error|err|e|exception|ex)\b)/g, (match) => {
+            // onServerError: (error, req) => { logger.error(...) }
+            forEachMatch(structure, /\bonServerError\s*:\s*(?:async\s*)?(?:\([^()]{0,100}\)|[\w$]+)\s*=>\s*\{?[^{}]{0,300}?\b(?:logger|log)\s*\.\s*error\s*\(/g, (match) => {
                 report(match.index, {
-                    rule: 'error-nested-in-log-metadata',
+                    rule: 'on-server-error-logs-by-hand',
                     package: WINSTON,
-                    severity: 'error',
-                    problem: 'If this is an Error instance, it is written as {}, with no message and no stack.',
-                    fix: 'Pass the Error as the second argument: logger.error(\'message\', err). To add metadata too, copy err.message and err.stack into it.',
-                    docs: 'get-file-logger-docs { "topic": "logging-errors" }'
+                    severity: 'info',
+                    problem: 'This writes each unexpected error as its own entry, apart from its request, and repeats what logServerError does.',
+                    fix: 'Use setResponseOptions({ onServerError: logServerError }) with app.use(requestLogger): a failed request is then one entry with its request id, status, duration and stack.',
+                    docs: 'get-file-logger-docs { "topic": "request-logging" }'
                 })
             })
         }
@@ -230,13 +238,14 @@ export const reviewRules: Rule[] = [
     {
         package: 'winston',
         check({ structure }, report) {
-            forEachMatch(structure, /\blogger\s*\.\s*error\s*\(\s*(?:err|error|e|ex|exception)\s*\)/g, (match) => {
-                report(match.index, {
-                    rule: 'error-as-only-log-argument',
+            // catch (err) { logger.error('...', err); throw err }
+            forEachMatch(structure, /\bcatch\s*\(\s*([\w$]+)[^)]{0,100}\)\s*\{\s*(?:logger|log)\s*\.\s*error\s*\([^;]{0,300}?\b\1\b[^;]{0,300}?\)\s*;?\s*throw\s+\1\b/g, (match) => {
+                report(match.index + match[0].search(/\b(?:logger|log)\s*\./), {
+                    rule: 'log-and-rethrow',
                     package: WINSTON,
-                    severity: 'error',
-                    problem: 'Logging an Error as the only argument writes no message and no stack.',
-                    fix: 'Add a message: logger.error(\'What failed\', err).',
+                    severity: 'warning',
+                    problem: 'The error is logged here and again wherever it is caught, such as by @qnx/response, so one failure gives several entries.',
+                    fix: 'Rethrow without logging, and log unexpected errors once with onServerError: logServerError. To add details, rethrow a new error with { cause: err }.',
                     docs: 'get-file-logger-docs { "topic": "logging-errors" }'
                 })
             })
@@ -250,8 +259,8 @@ export const reviewRules: Rule[] = [
                     rule: 'silly-never-written',
                     package: WINSTON,
                     severity: 'warning',
-                    problem: 'The logger only writes debug and above, so this entry is never written.',
-                    fix: 'Use logger.debug.',
+                    problem: 'The default level is debug in development and info in production, so this entry is written only when LOG_LEVEL or configureLogger sets the level to silly.',
+                    fix: 'Use logger.debug, which is written in development.',
                     docs: 'get-file-logger-docs { "topic": "levels" }'
                 })
             })
@@ -279,7 +288,7 @@ export const reviewRules: Rule[] = [
                         package: CRYPTO,
                         severity: 'error',
                         problem: 'jwtSign defaults to ES256, so a symmetric secret without alg throws "Key for the ES256 algorithm must be...".',
-                        fix: 'Pass alg: \'HS256\'.',
+                        fix: "Pass alg: 'HS256'.",
                         docs: 'get-crypto-docs { "topic": "jwt" }'
                     })
                 } else if (!hasAlg && otherAlg) {
@@ -298,7 +307,7 @@ export const reviewRules: Rule[] = [
                         package: CRYPTO,
                         severity: 'warning',
                         problem: 'This token has no expirationTime, so it never expires.',
-                        fix: 'Pass expirationTime, such as \'2h\'.',
+                        fix: "Pass expirationTime, such as '2h'.",
                         docs: 'get-crypto-docs { "topic": "jwt" }'
                     })
                 }
@@ -349,7 +358,7 @@ export const reviewRules: Rule[] = [
                     package: LOG,
                     severity: 'info',
                     problem: 'Logging only the message drops the stack trace and cause chain.',
-                    fix: 'Pass the Error itself: consoleLog(err, { type: \'error\' }).',
+                    fix: "Pass the Error itself: consoleLog(err, { type: 'error' }).",
                     docs: 'get-console-log-docs { "topic": "types" }'
                 })
             })

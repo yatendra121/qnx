@@ -29,7 +29,7 @@ https://qnx-mcp-server.vercel.app/mcp
 | `diagnose-error` | You have an error message, stack trace or surprising response. Says so when it doesn't recognise the error, rather than guessing |
 | `search-docs` | You have a question. Searches docs, guides and known errors |
 | `review-code` | You have code. Checks it for known mistakes. It uses pattern matching, so check its findings against your code |
-| `get-guide` | You are building a feature. Covers `crud-api`, `server-and-client`, `auth-session` and `production-checklist` |
+| `get-guide` | You are building a feature. Covers `crud-api`, `server-and-client`, `auth-session`, `production-checklist` and `upgrade-to-1.0` |
 | `get-package-info` | You are choosing or installing a package: what exists, install commands, and every public export |
 | `list-mcp-tools` | You want the tools on this endpoint, grouped by task and package |
 
@@ -54,8 +54,8 @@ https://qnx-mcp-server.vercel.app/mcp
 
 | Tool | Type | Purpose |
 | ---- | ---- | ------- |
-| `get-client-docs` | docs | Detecting failures reliably, response classes, TypeScript types, and usage patterns |
-| `build-client-response` | build | See what each getter returns for your values |
+| `get-client-docs` | docs | Typed access to success and error bodies with fetch, axios, Angular or ofetch, types and upgrading |
+| `build-client-response` | build | See what the @qnx/client getters return for a body |
 
 **`@qnx/crypto`**
 
@@ -64,12 +64,12 @@ https://qnx-mcp-server.vercel.app/mcp
 | `get-crypto-docs` | docs | Key setup, JWT, JWE, auth tokens, key helpers, algorithms, and troubleshooting |
 | `build-crypto-snippet` | build | Generate a snippet for jwt-sign, jwt-verify, jwe-encrypt, jwe-decrypt, auth-token-generate, auth-token-decrypt. Combinations that would throw at runtime are rejected |
 
-**`@qnx/winston`** (file logger)
+**`@qnx/winston`** (logger)
 
 | Tool | Type | Purpose |
 | ---- | ---- | ------- |
-| `get-file-logger-docs` | docs | Usage, levels, logging errors, file output format, configuration, and patterns |
-| `build-file-log-entry` | build | Preview the JSON a logger call writes to the file |
+| `get-file-logger-docs` | docs | Usage, request logging, levels, output format, logging errors, configuration, and patterns |
+| `build-file-log-entry` | build | Preview the JSON line a logger call writes |
 
 **`@qnx/log`** (console logger)
 
@@ -111,6 +111,16 @@ Or use a scoped endpoint to keep the tool list focused:
 ```
 
 **Supported scopes:** `errors` · `response` · `client` · `crypto` · `winston` · `log`
+
+#### Which version the hosted server covers
+
+The hosted endpoint always serves the docs for the current `latest` release of the `@qnx/*` packages. `initialize` reports that version in `serverInfo.version`. If your project uses a different major version, or a prerelease, run the matching server over [stdio](#stdio-via-npx):
+
+| Your packages | Use |
+| ------------- | --- |
+| Current `latest` | The hosted endpoint, or `npx -y @qnx/mcp` |
+| Prerelease (`next`) | `npx -y @qnx/mcp@next` |
+| An older major, such as 0.x | `npx -y @qnx/mcp@0` |
 
 #### Calling it directly (raw HTTP / curl)
 

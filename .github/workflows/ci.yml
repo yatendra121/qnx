@@ -53,6 +53,33 @@ jobs:
       - name: Unit Test
         run: pnpm affected:test
 
+      # Builds the affected packages, then tests the published files: ESM and CJS through
+      # package.json exports, Express 4 and 5, and the type declarations.
+      - name: Package Test
+        run: pnpm affected:test-package
+
+      # The published packages support Node 18, which the test tools no longer do. Build with this
+      # Node, then run the built files with Node 18.
+      - name: Build for Node 18
+        if: matrix.node == '24.x'
+        run: pnpm nx build response
+
+      - name: Set node version to 18.x
+        if: matrix.node == '24.x'
+        uses: actions/setup-node@v7
+        with:
+          node-version: 18.x
+
+      - name: Node 18 Test
+        if: matrix.node == '24.x'
+        run: node packages/response/package-tests/node18.mjs
+
+      - name: Set node version back to ${{ matrix.node }}
+        if: matrix.node == '24.x'
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+
       - name: App Test
         run: pnpm app:test
 

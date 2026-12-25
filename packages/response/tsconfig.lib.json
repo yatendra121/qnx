@@ -2,26 +2,15 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "rootDir": "../..",
-    "target": "ESNext",
-    "useDefineForClassFields": true,
-    "module": "ESNext",
-    "lib": ["ESNext"],
-    "moduleResolution": "bundler",
-    "strict": true,
-    "sourceMap": true,
-    "resolveJsonModule": true,
-    "esModuleInterop": true,
+    // What Node 18, the oldest version in package.json "engines", supports. A newer function, such
+    // as Array.prototype.toSorted, is then a type error instead of a crash there.
+    "target": "ES2022",
+    "lib": ["ES2022"],
     "noEmit": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
-    "noImplicitReturns": true,
-    "forceConsistentCasingInFileNames": true,
-    "types": ["vite/client", "node"],
-    "strictNullChecks": true,
-    "strictFunctionTypes": true,
-    "skipLibCheck": true,
-    "skipDefaultLibCheck": false
+    "types": ["node"]
   },
   "include": ["src/**/*.ts"],
-  "exclude": ["node_modules", "src/**/*.spec.ts", "src/**/*.test.ts", "src/**/__tests__/**"]
+  "exclude": ["src/**/__tests__/**", "src/**/__bench__/**"]
 }

@@ -1,3 +1,93 @@
+## 1.0.0-beta.8 (2026-12-25)
+
+### 🩹 Fixes
+
+- @qnx/response: the README now says that validated params reach only the later handlers of the same route, because Express sets req.params again for each route. The parsed body and query reach every later handler, as before. No code changes since 1.0.0-beta.7 ([2ea51eb](https://github.com/yatendra121/qnx/commit/2ea51eb))
+
+### ❤️ Thank You
+
+- yatendra121
+
+## 1.0.0-beta.7 (2026-12-24)
+
+### 🩹 Fixes
+
+- @qnx/response: a function's parameters now decide what apiHandler does, as in plain Express. (req) returns the response, and returning nothing sends a 204. (req, res) can also respond itself, now or later in a callback. (req, res, next) is middleware and has to call next(). Security: middleware mounted with use() no longer continues by itself, which let requests past a login check that decided in a callback. Breaking: use() middleware must call next(), a function that takes res must respond or return a value, and createHandler is removed with its types ContextHandler and ContextExecuteFun (read the user with a function such as getAuth(req) instead). The exposeServerError option is removed too, here and from the @qnx/client types: the details of an unexpected error are only in the server log. mapError also receives ZodErrors and Express's own errors, and an ApiResponse subclass's own properties are no longer sent (use setAdditional). Fixes: errors from Express's middleware keep their 5xx status, such as a 503 for a timeout, late errors reach onServerError, and leftover stream headers no longer break an error response. Every handler that compiles in plain Express also compiles in apiHandler, and each of req.params is a string without a schema. The guide to every change is BREAKING_CHANGES.md ([709d4d6](https://github.com/yatendra121/qnx/commit/709d4d6))
+
+### ❤️ Thank You
+
+- yatendra121
+
+## 1.0.0-beta.6 (2026-12-22)
+
+### 🩹 Fixes
+
+- @qnx/response: fix two crashes of the whole process, from a handler that returned a stream of a missing file and from an async mapError that rejected. Middleware mounted with use() after a route that called next() now continues the chain instead of answering 204. A returned Error gets the same response as a thrown one, a returned stream, fetch Response or Blob is a 500 instead of a 200 with its internal state, and a URL parameter that can't be decoded is a 400 instead of a 500. Returned data uses the status set with res.status(), and 4xx http-errors keep their headers, such as WWW-Authenticate. setAdditional accepts values typed as an interface. The README is rewritten ([8595866](https://github.com/yatendra121/qnx/commit/8595866))
+
+### ❤️ Thank You
+
+- yatendra121
+
+## 1.0.0-beta.5 (2026-12-21)
+
+### 🩹 Fixes
+
+- @qnx/response: res.sendFile, res.download and res.render now work in apiHandler and createHandler handlers, which sent an empty 204 before the file or view. A 4xx error from Express that isn't safe to show, such as a missing file, now gets its own status with the status text as the message instead of a 500, and no longer reaches mapError ([7568349](https://github.com/yatendra121/qnx/commit/7568349))
+
+### ❤️ Thank You
+
+- yatendra121
+
+## 1.0.0-beta.4 (2026-12-13)
+
+### 🩹 Fixes
+
+- @qnx/response: asyncValidatorHandler is now called apiHandler. The old name still works as a deprecated alias of the same function. Errors thrown at startup for a mistake now say apiHandler. @qnx/mcp: docs and examples use apiHandler, and review-code and diagnose-error recognise both names ([998032e](https://github.com/yatendra121/qnx/commit/998032e))
+
+### ❤️ Thank You
+
+- yatendra121
+
+## 1.0.0-beta.3 (2026-12-13)
+
+### 🩹 Fixes
+
+- @qnx/response: add createHandler({ context }), a version of asyncValidatorHandler whose functions also receive a typed context, such as the signed-in user, as (req, ctx, res, next). asyncValidatorHandler and createHandler now throw at startup for schemas that are undefined or passed after the function, such as { body: undefined }, which skipped validation in earlier betas ([b3d33ab](https://github.com/yatendra121/qnx/commit/b3d33ab))
+
+### ❤️ Thank You
+
+- yatendra121
+
+## 1.0.0-beta.2 (2026-12-05)
+
+### 🩹 Fixes
+
+- @qnx/client: add isApiErrorResponse(body) to recognise every @qnx/response error body whatever its status, typed setAdditional fields with getField() on ApiSuccessResponse and ApiResponse, and the ApiErrorCode type for getErrorCode(). Docs: a New in 1.0 section in BREAKING_CHANGES.md, and which version the hosted MCP server covers ([8c56dd5](https://github.com/yatendra121/qnx/commit/8c56dd5))
+
+### ❤️ Thank You
+
+- yatendra121
+
+## 1.0.0-beta.1 (2026-12-05)
+
+### 🩹 Fixes
+
+- Add BREAKING_CHANGES.md, a guide to every change from 0.8.19 to 1.0, and serve it from the MCP server as the get-guide topic upgrade-to-1.0 ([03f2165](https://github.com/yatendra121/qnx/commit/03f2165))
+
+### ❤️ Thank You
+
+- yatendra121
+
+## 1.0.0-beta.0 (2026-12-05)
+
+### ⚠️  Breaking Changes
+
+- 1.0.0 beta: redesigned @qnx/response and @qnx/errors (typed request validation with Standard Schema, built-in error classes, mapError and onServerError, errorCode on every error response), new @qnx/pino logger, simplified @qnx/client typed response getters. Breaking changes: see the upgrade tables in each package README. ([b8a4667](https://github.com/yatendra121/qnx/commit/b8a4667))
+
+### ❤️ Thank You
+
+- yatendra121
+
 ## 0.8.19 (2026-11-29)
 
 ### 🩹 Fixes

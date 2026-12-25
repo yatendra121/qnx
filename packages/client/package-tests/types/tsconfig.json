@@ -1,0 +1,17 @@
+{
+  // Compiles these files the way a consumer's project would: Node's module resolution and no
+  // workspace `paths`, so @qnx/client resolves through package.json `exports` to the published
+  // declarations in dist/. Run after a build.
+  "compilerOptions": {
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "target": "es2022",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": false,
+    "types": [],
+    "lib": ["es2022", "dom"],
+    "ignoreDeprecations": "6.0"
+  },
+  "include": ["*.mts", "*.cts"]
+}

@@ -1,130 +1,157 @@
-import { errorApiResponse } from './response'
-import { ApiResponse, initializeApiResponse } from './apiResponse'
-import { ServerResponse } from 'http'
-import type { NextFunction, Request as ExRequest, Response as ExResponse, Router } from 'express'
+import type { NextFunction, Request as ExRequest, Response as ExResponse } from 'express'
+import { ApiResponse } from './apiResponse'
+import { errorApiResponse, reportServerError } from './errorResponse'
+import { assertRequestSchemas, validateRequest } from './validation'
+import type { AnyRequest, DefaultRequest, RequestSchemas, ValidatedRequest } from './validation'
+
+/** An Express response with `res.locals` of any type, for the same reason as `AnyRequest`. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type AnyResponse = ExResponse<any, any>
+
+/** The function `apiHandler` runs: a normal Express handler that can also return its response. */
+export type ExecuteFun<Req = DefaultRequest, Res = ExResponse> = (
+    req: Req,
+    res: Res,
+    next: NextFunction
+) => unknown
 
 /**
- * Type definition for the execute function, which is an asynchronous function
- * that handles a request and optionally a response and next function.
+ * The Express handler `apiHandler` returns. It takes any request, so it fits after middleware that
+ * types the request, and Express still infers `req.params` for the route's other handlers.
  */
-type ExecuteFun<T> = (
-    req: T,
+export type AsyncHandler = <Req extends AnyRequest>(
+    req: Req,
     res: ExResponse,
     next: NextFunction
-) => Promise<ApiResponse> | Promise<void> | Promise<unknown>
+) => Promise<void>
 
 /**
- * Checks if a value is a function.
+ * Turns a function into an Express handler. What it returns is sent as the response, and what it
+ * throws becomes an error response, so no try/catch is needed:
  *
- * @param value - The value to check.
- * @returns True if the value is a function, otherwise false.
+ * ```ts
+ * router.get('/users/:id', apiHandler(async (req) => {
+ *     const user = await User.findById(req.params.id)
+ *     if (!user) throw new NotFoundError('User not found.')
+ *     return user
+ * }))
+ * ```
+ *
+ * The rest is plain Express, and the function's parameters show what it does:
+ *
+ * - `(req)` returns the response. Returning nothing sends 204 No Content.
+ * - `(req, res)` can also respond itself, now or later in a callback. Returning nothing sends
+ *   nothing.
+ * - `(req, res, next)` is middleware, and calls `next()` to continue.
+ *
+ * @param func - The function to run for each request.
  */
-function isFunction(value: unknown): boolean {
-    return typeof value === 'function'
-}
-
+export function apiHandler<
+    Req extends AnyRequest = DefaultRequest,
+    Res extends AnyResponse = ExResponse
+>(func: ExecuteFun<Req, Res>): AsyncHandler
 /**
- * Provides an asynchronous function that handles responses and any type of error.
+ * Validates the request first, with a zod 4 (or any Standard Schema) schema for each of `body`,
+ * `query` and `params`. Invalid requests get a 400 with every field error, and your function
+ * receives the parsed values, typed:
  *
- * @param  func - The function to be executed.
- * @returns A handler function that executes the given function and manages responses and errors.
+ * ```ts
+ * router.post('/users', apiHandler({ body: createUserSchema }, async (req) => {
+ *     return User.create(req.body) // req.body is the schema's output type
+ * }))
+ * ```
+ *
+ * @param schemas - The schemas for `body`, `query` and `params`. Each is optional.
+ * @param func - The function to run with the validated request.
  */
-export function asyncValidatorHandler<T extends ExRequest>(func: ExecuteFun<T>) {
-    const handler = async (req: ExRequest, res: ExResponse, next: NextFunction): Promise<void> => {
-        // The wrapped function may call next() itself. Without tracking, the fallback
-        // below would advance the Express chain a second time, running later handlers
-        // while an earlier async middleware (e.g. an auth check) is still deciding.
-        let nextCalled = false
-        const onceNext: NextFunction = (err?: unknown) => {
-            if (nextCalled) return
-            nextCalled = true
-            next(err)
+export function apiHandler<
+    Schemas extends RequestSchemas,
+    Req extends AnyRequest = DefaultRequest,
+    Res extends AnyResponse = ExResponse
+>(schemas: Schemas, func: ExecuteFun<ValidatedRequest<Schemas, Req>, Res>): AsyncHandler
+export function apiHandler(
+    schemasOrFunc: RequestSchemas | ExecuteFun<ExRequest>,
+    maybeFunc?: ExecuteFun<ExRequest>
+): AsyncHandler {
+    const { schemas, func } = readArguments(schemasOrFunc, maybeFunc)
+
+    return async (req, res, next) => {
+        let continued = false
+        const nextOnce: NextFunction = (error?: unknown) => {
+            if (!continued) {
+                continued = true
+                next(error)
+            } else if (error) {
+                reportServerError(error, req)
+            }
         }
 
         try {
-            if (!isFunction(func)) {
-                throw new TypeError('Provided parameter value is not a function.')
-            }
-
-            const apiRes = await func(req as T, res, onceNext)
-
-            if (apiRes instanceof ApiResponse) {
-                return void apiRes.response(res) // Ensure the return value is ignored
-            }
-
-            if (apiRes instanceof ServerResponse) {
-                return
-            }
-
-            if (apiRes === undefined) {
-                // Nothing to send. Continue the chain only if the function neither moved it
-                // on nor already responded (e.g. `res.json(...)` without a `return`).
-                if (!res.headersSent) onceNext()
-                return
-            }
-
-            initializeApiResponse().setData(apiRes).response(res)
+            if (schemas) await validateRequest(req, schemas)
+            const result = await func(req, res, nextOnce)
+            // Sent as data, it would be a 200 with the error's own fields.
+            if (result instanceof Error) throw result
+            // Another handler owns the response, or the function has responded.
+            if (continued || res.headersSent || result === res) return
+            rejectStream(result)
+            if (result instanceof ApiResponse) result.send(res)
+            else if (result !== undefined) new ApiResponse().setData(result).send(res)
+            // As in Express, a function that takes `res` responds itself, perhaps after it returns.
+            else if (func.length < 2) res.status(204).end()
         } catch (error: unknown) {
+            if (continued) {
+                reportServerError(error, req)
+                return
+            }
             try {
                 errorApiResponse(res, error)
             } catch (sendError: unknown) {
-                // The error response itself failed, e.g. Express rejects an ApiError status code
-                // outside 100-999. Express 5 would pass a rejected promise to next(); Express 4
-                // ignores it and the process gets an unhandled rejection. Do what Express 5 does.
-                onceNext(sendError)
+                // Express 5 does this with a rejected promise. In Express 4 it would stop the process.
+                next(sendError)
             }
         }
     }
-
-    return handler
 }
 
 /**
- * Type definition for the names of resource controller functions.
- */
-type functionNames = 'changeStatus' | 'create' | 'findAll' | 'findOne' | 'update' | 'remove'
-
-/**
- * Type definition for resource routes, mapping function names to their HTTP method and URL.
- */
-type ResourceRoutes = {
-    [key in functionNames]: {
-        method: 'get' | 'post' | 'put' | 'delete'
-        url: string
-    }
-    
-}
-
-/**
- * Type definition for a resource controller, mapping function names to their execute functions.
- */
-type ResourceController<T> = {
-    [key in functionNames]?: ExecuteFun<T>
-}
-
-/**
- * Creates resource routes based on the functions of the provided controller.
+ * The old name of `apiHandler`, kept so existing imports work. It is the same function.
  *
- * @param router - The Express router to define the routes on.
- * @param controller - The controller containing the execute functions for each route.
+ * @deprecated Use `apiHandler`.
  */
-export function resourceRoute<T extends ExRequest>(
-    router: Router,
-    controller: ResourceController<T>
-) {
-    const resourceRoutes: ResourceRoutes = {
-        changeStatus: { method: 'put', url: '/change-status/:id' },
-        create: { method: 'post', url: '/' },
-        findAll: { method: 'get', url: '/' },
-        findOne: { method: 'get', url: '/:id' },
-        update: { method: 'put', url: '/:id' },
-        remove: { method: 'delete', url: '/:id' }
-    }
+export const asyncValidatorHandler = apiHandler
 
-    for (const funName in resourceRoutes) {
-        const functionVal = resourceRoutes[funName as keyof ResourceRoutes]
-        const executeFun = controller[funName as keyof ResourceController<T>]
-        if (executeFun)
-            router.route(functionVal.url)[functionVal.method](asyncValidatorHandler<T>(executeFun))
+/**
+ * Tells `(func)` and `(schemas, func)` apart. A mistake in either, such as schemas that are undefined
+ * because of a circular import, fails when the app starts instead of skipping validation.
+ */
+function readArguments(schemasOrFunc: unknown, maybeFunc: unknown) {
+    // `functions.map(apiHandler)` passes an index as the second argument.
+    const onlyFunc = maybeFunc === undefined || typeof maybeFunc === 'number'
+    const [schemas, func] = onlyFunc ? [undefined, schemasOrFunc] : [schemasOrFunc, maybeFunc]
+    if (!onlyFunc) assertRequestSchemas(schemas)
+    if (typeof func !== 'function') {
+        throw new TypeError('apiHandler needs a function to run for each request.')
     }
+    return { schemas: schemas as RequestSchemas | undefined, func: func as ExecuteFun<ExRequest> }
+}
+
+/**
+ * Fails for a returned stream, fetch Response or Blob. As data, each would be a 200 with `{}`, or
+ * with a file stream's path on the server. Their methods tell them apart from data, because packages
+ * such as archiver and node-fetch have their own classes.
+ */
+function rejectStream(result: unknown) {
+    const body = Object(result)
+    const isNodeStream = typeof body.pipe === 'function' && typeof body.on === 'function'
+    const isWebBody = typeof body.getReader === 'function' || typeof body.arrayBuffer === 'function'
+    if (!isNodeStream && !isWebBody) return
+    if (isNodeStream) {
+        // Closes its file. If the file doesn't exist, an error without a listener would stop the
+        // process.
+        body.on('error', () => undefined)
+        body.destroy?.()
+    }
+    throw new TypeError(
+        'The handler returned a stream, fetch Response or Blob, which can\'t be sent as data. Use "await pipeline(stream, res)" from node:stream/promises, or return its content, such as "return response.json()".'
+    )
 }
