@@ -244,7 +244,7 @@ An invalid request gets a 400 with the errors of every field:
 
 - Nested fields have dotted keys, such as `address.city` or `tags.0`.
 - An error about a whole part, such as a body that is a list instead of an object, has the key `body`, `query` or `params`.
-- The parsed values replace `req.body`, `req.query` and `req.params` for later handlers too. `z.object()` removes the fields it doesn't list, so in middleware that checks only some of them, use `z.looseObject()`.
+- The parsed values replace `req.body` and `req.query` for later handlers too, and `req.params` for later handlers of the same route: Express sets the params again for each route. `z.object()` removes the fields it doesn't list, so in middleware that checks only some of them, use `z.looseObject()`.
 - A ZodError you didn't catch, for example from `schema.parse()`, is sent as the same 400. For data that isn't the client's input, use `safeParse`.
 
 ### Types without a schema

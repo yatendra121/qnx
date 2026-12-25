@@ -1,4 +1,5 @@
 import express from 'express'
+import express4 from 'express4'
 import request from 'supertest'
 import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
@@ -38,6 +39,22 @@ describe('apiHandler with schemas', () => {
             query: { page: 3 },
             params: { id: 7 }
         })
+    })
+
+    it.each([
+        ['Express 5', express],
+        ['Express 4', express4 as unknown as typeof express]
+    ])('passes the parsed values on to later handlers, in %s', async (_name, createApp) => {
+        const app = createApp()
+        const validate = apiHandler({ params, query }, (_req, _res, next) => next())
+        const read = apiHandler((req) => [req.params.id, req.query.page])
+        app.get('/route/:id', validate, read)
+        app.use('/middleware/:id', validate)
+        app.get('/middleware/:id', read)
+
+        expect((await request(app).get('/route/7?page=2')).body.data).toEqual([7, 2])
+        // Express sets the params again for each route.
+        expect((await request(app).get('/middleware/7?page=2')).body.data).toEqual(['7', 2])
     })
 
     it('applies query defaults on Express 5, where req.query is a getter', async () => {
