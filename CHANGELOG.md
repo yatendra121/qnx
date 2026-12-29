@@ -1,3 +1,13 @@
+## 1.0.0-beta.9 (2026-12-29)
+
+### 🩹 Fixes
+
+- @qnx/errors: the new class ApiFieldErrors collects the field errors of several checks, so a client gets them all in one response. Pass it as errors to any error class, or to setErrors(). Creating an error now checks its field errors: a TypeError unless each field has a message or a list of messages, empty fields are left out, and a repeated message is kept once. Breaking: without a code of its own, a 401 sends unauthenticated instead of unauthorized, and a 500 sends server_error instead of internal_server_error. @qnx/response: Breaking: a ZodError thrown by your own code, such as by schema.parse(req.body), is a 500 instead of a 400, like the error of any other validation library. Pass the schema to apiHandler, or convert the error in mapError, as the new Limitations section of the README shows for zod, valibot and yup. It needs @qnx/errors 1.0.0-beta.9, so update both together. @qnx/mcp: npx @qnx/mcp@next installs again. The guide to every change is BREAKING_CHANGES.md ([fff5c7b](https://github.com/yatendra121/qnx/commit/fff5c7b))
+
+### ❤️ Thank You
+
+- yatendra121
+
 ## 1.0.0-beta.8 (2026-12-25)
 
 ### 🩹 Fixes
