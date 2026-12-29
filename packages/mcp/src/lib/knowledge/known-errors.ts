@@ -233,16 +233,16 @@ try {
         package: 'crypto',
         title: 'A peer dependency is not installed',
         patterns: [PEER_PATTERN],
-        cause: 'The @qnx/* packages keep libraries like jose, uuid, chalk, winston and zod as peer dependencies. npm installs them by default, but not with --legacy-peer-deps or some other package manager settings.',
+        cause: 'The @qnx/* packages keep libraries like jose, uuid, chalk and winston as peer dependencies. npm installs them by default, but not with --legacy-peer-deps or some other package manager settings.',
         fix: 'Install it directly.'
     },
     {
         id: 'zod-peer-conflict',
         package: 'response',
-        title: '@qnx/response needs zod 4',
+        title: '@qnx/response 0.x needs zod 4',
         patterns: [/ERESOLVE[\s\S]*zod/i, /zod[\s\S]*ERESOLVE/i, /unmet peer zod/i],
-        cause: '@qnx/response has a peer dependency on zod 4.x, and your project has another major version.',
-        fix: 'Upgrade to zod 4.',
+        cause: '@qnx/response 0.x has a peer dependency on zod 4.x, and your project has another major version.',
+        fix: "Upgrade to zod 4, or upgrade @qnx/response to 1.0.0, which doesn't depend on zod.",
         code: 'npm install zod@4',
         docs: 'get-response-docs { "pattern": "install" }'
     },

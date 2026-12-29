@@ -7,6 +7,7 @@ import { z } from 'zod'
 import * as zMini from 'zod/mini'
 import {
     ApiError,
+    ApiFieldErrors,
     BadRequestError,
     ConflictError,
     InvalidValueError,
@@ -84,12 +85,6 @@ function fakeRes() {
     return { res: res as unknown as Response, sent }
 }
 
-function jsonApp() {
-    const app = express()
-    app.use(express.json())
-    return app
-}
-
 describe('@qnx/errors', () => {
     it("gives a consumer's subclass its class name", () => {
         expect(new NotFoundError().name).toBe('NotFoundError')
@@ -160,26 +155,13 @@ describe('error response body', () => {
         })
     })
 
-    it('does the same for InvalidValueError and a ZodError', async () => {
+    it('does the same for InvalidValueError', async () => {
         const invalid = await get(() => new InvalidValueError('Email is taken.', { key: 'email' }))
         expect(invalid.body).toEqual({
             message: 'Email is taken.',
             error: 'Email is taken.',
             errors: { email: ['Email is taken.'] },
             errorCode: 'validation_failed'
-        })
-
-        const zod = await get(() =>
-            z.object({ name: z.string().min(1, 'Name is required.') }).parse({ name: '' })
-        )
-        expect(zod).toEqual({
-            status: 400,
-            body: {
-                message: 'Name is required.',
-                error: 'Name is required.',
-                errors: { name: ['Name is required.'] },
-                errorCode: 'validation_failed'
-            }
         })
     })
 
@@ -443,29 +425,45 @@ describe('mapError', () => {
         expect(mapError).not.toHaveBeenCalled()
     })
 
-    it('leaves a ZodError and a body-parser error as they are when it returns nothing', async () => {
+    it('leaves a body-parser error as it is when it returns nothing', async () => {
         const mapError = vi.fn(() => undefined)
         setResponseOptions({ mapError })
-        const zod = await get(() => z.string('Not a string.').parse(1))
-        expect([zod.status, zod.body.message]).toEqual([400, 'Not a string.'])
         const malformed = await postMalformedJson()
         expect([malformed.status, malformed.body.errorCode]).toEqual([400, 'bad_request'])
-        expect(mapError).toHaveBeenCalledTimes(2)
+        expect(mapError).toHaveBeenCalledOnce()
     })
 
-    it('can make a ZodError a 500, which is logged and names no fields', async () => {
+    it('can send a ZodError as a 400 with its field errors, as the README shows', async () => {
         const onServerError = vi.fn()
         setResponseOptions({
             onServerError,
-            mapError: (error) => (error instanceof z.ZodError ? new ServerError() : undefined)
+            mapError: (error) => {
+                if (error instanceof z.ZodError) {
+                    const errors = new ApiFieldErrors()
+                    for (const { path, message } of error.issues) {
+                        errors.addError(path.join('.'), message)
+                    }
+                    return new ValidationError('Validation failed', { errors })
+                }
+                return undefined
+            }
         })
-        const { status, body } = await get(() =>
-            z.object({ DB_PASSWORD: z.string() }).parse({ DB_PASSWORD: undefined })
-        )
-        await sleep(0)
-        expect(status).toBe(500)
-        expect(JSON.stringify(body)).not.toContain('DB_PASSWORD')
-        expect(onServerError.mock.calls[0]?.[0]).toBeInstanceOf(z.ZodError)
+        const schema = z.object({
+            email: z.string('Enter an email.'),
+            tags: z.array(z.string('Not a string.'))
+        })
+
+        expect(await get(() => schema.parse({ tags: ['a', 2] }))).toEqual({
+            status: 400,
+            body: {
+                message: 'Enter an email.',
+                error: 'Enter an email.',
+                errors: { email: ['Enter an email.'], 'tags.1': ['Not a string.'] },
+                errorCode: 'validation_failed'
+            }
+        })
+        expect(onServerError).not.toHaveBeenCalled()
+        expect((await get(() => new Error('connection lost'))).status).toBe(500)
     })
 
     it('can change the response of an Express error', async () => {
@@ -477,7 +475,7 @@ describe('mapError', () => {
         expect([status, body.message]).toEqual([400, 'Send valid JSON.'])
     })
 
-    it('still sends a ZodError as a 400 when the mapper throws on it', async () => {
+    it('still sends the 400 of malformed JSON when the mapper throws on it', async () => {
         const onServerError = vi.fn()
         setResponseOptions({
             onServerError,
@@ -485,7 +483,7 @@ describe('mapError', () => {
                 throw new Error('mapper bug')
             }
         })
-        expect((await get(() => z.string().parse(1))).status).toBe(400)
+        expect((await postMalformedJson()).status).toBe(400)
         await sleep(0)
         expect(onServerError.mock.calls.map(([error]) => error.message)).toEqual(['mapper bug'])
     })
@@ -561,6 +559,40 @@ describe('server errors', () => {
             }
         )
     })
+
+    // Only the schemas given to apiHandler check a request, so the data may be the app's own.
+    it.each([
+        ['zod', () => z.object({ DB_PASSWORD: z.string() }).parse({})],
+        ['zod/mini', () => zMini.object({ DB_PASSWORD: zMini.string() }).parse({})],
+        [
+            'another library',
+            () =>
+                Object.assign(new Error('DB_PASSWORD is required'), {
+                    name: 'ValidationError',
+                    issues: [{ path: ['DB_PASSWORD'], message: 'DB_PASSWORD is required' }]
+                })
+        ]
+    ])(
+        "sends a 500 without field names, and logs it, for a validation error from %s in the app's own code",
+        async (_library, error) => {
+            const onServerError = vi.fn()
+            setResponseOptions({ onServerError })
+
+            const { status, body } = await get(error)
+
+            expect([status, body]).toEqual([
+                500,
+                {
+                    message: 'Something went wrong. Please try again.',
+                    error: 'Something went wrong. Please try again.',
+                    errorCode: 'server_error'
+                }
+            ])
+            await sleep(0)
+            expect(onServerError).toHaveBeenCalledOnce()
+            expect(onServerError.mock.calls[0]?.[0].message).toContain('DB_PASSWORD')
+        }
+    )
 
     it('logs with console.error when no logger is set', async () => {
         const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
@@ -801,15 +833,11 @@ describe('onServerError', () => {
         expect(onServerError).toHaveBeenCalledTimes(1)
     })
 
-    it('is not called for errors from @qnx/errors or zod', async () => {
+    it('is not called for a 4xx from @qnx/errors', async () => {
         const onServerError = vi.fn()
         setResponseOptions({ onServerError })
 
         errorApiResponse(fakeRes().res, new ApiError('Already exists', { status: 409 }))
-        errorApiResponse(
-            fakeRes().res,
-            Object.assign(new Error('invalid'), { name: 'ZodError', issues: [] })
-        )
         await sleep(0)
 
         expect(onServerError).not.toHaveBeenCalled()
@@ -888,77 +916,6 @@ describe('onServerError', () => {
     })
 })
 
-describe('zod errors keyed by request data', () => {
-    const app = jsonApp()
-    app.post(
-        '/record',
-        apiHandler(async (req) => z.record(z.string(), z.number()).parse(req.body))
-    )
-
-    // JSON.stringify would drop none of these, and each one exists on Object.prototype.
-    it.each(['constructor', 'toString', 'hasOwnProperty', 'valueOf'])(
-        'answers 400 for the body key "%s"',
-        async (key) => {
-            const response = await request(app)
-                .post('/record')
-                .set('Content-Type', 'application/json')
-                .send(`{"${key}":"not a number"}`)
-
-            expect(response.status).toBe(400)
-            expect(Object.keys(response.body.errors)).toEqual([key])
-            expect(response.body.error).toBe(response.body.errors[key][0])
-        }
-    )
-
-    it('does not pollute the prototype through a "__proto__" path', () => {
-        const send = vi.fn()
-        const res = { headersSent: false, status: () => ({ json: send }) } as unknown as Response
-        const error = Object.assign(new Error('invalid'), {
-            name: 'ZodError',
-            issues: [{ path: ['__proto__'], message: 'bad' }]
-        })
-
-        errorApiResponse(res, error)
-
-        const body = send.mock.calls[0][0]
-        expect(Object.keys(body.errors)).toEqual(['__proto__'])
-        expect(({} as Record<string, unknown>)['message']).toBeUndefined()
-    })
-
-    it('groups several issues on one path, in order', () => {
-        const send = vi.fn()
-        const res = { headersSent: false, status: () => ({ json: send }) } as unknown as Response
-        const error = Object.assign(new Error('invalid'), {
-            name: 'ZodError',
-            issues: [
-                { path: ['posts', 0, 'title'], message: 'first' },
-                { path: ['posts', 0, 'title'], message: 'second' },
-                { path: [], message: 'root' }
-            ]
-        })
-
-        errorApiResponse(res, error)
-
-        expect(send.mock.calls[0][0].errors).toEqual({
-            'posts.0.title': ['first', 'second'],
-            '': ['root']
-        })
-    })
-
-    it('accepts a symbol path segment', () => {
-        const send = vi.fn()
-        const res = { headersSent: false, status: () => ({ json: send }) } as unknown as Response
-        const error = Object.assign(new Error('invalid'), {
-            name: 'ZodError',
-            issues: [{ path: [Symbol('key')], message: 'bad' }]
-        })
-
-        errorApiResponse(res, error)
-
-        expect(send.mock.calls[0][0].errors).toEqual({ 'Symbol(key)': ['bad'] })
-    })
-})
-
 /** The body errorApiResponse sends for an error, with a fake response. */
 function errorApiResponseBody(error: unknown) {
     const { res, sent } = fakeRes()
@@ -968,17 +925,6 @@ function errorApiResponseBody(error: unknown) {
 }
 
 describe('error edge cases', () => {
-    it('sends the 400 of a ZodError from zod/mini too, but not for any error with issues', async () => {
-        const invalid = await get(() => zMini.string().safeParse(1).error)
-        expect([invalid.status, invalid.body.errorCode]).toEqual([400, 'validation_failed'])
-
-        const other = Object.assign(new Error('Build failed.'), {
-            name: 'BuildError',
-            issues: [{ path: ['src/secret.ts'], message: 'Missing module.' }]
-        })
-        expect((await get(() => other)).status).toBe(500)
-    })
-
     it.each([200, 700, 'failed'])(
         'sends a 500, and logs the error, for an ApiError whose status was overwritten with %o',
         async (status) => {
@@ -1067,16 +1013,6 @@ describe('error edge cases', () => {
             ])
         }
     )
-
-    it('gives a ZodError without issues a message', () => {
-        const error = Object.assign(new Error(''), { name: 'ZodError', issues: [] })
-
-        expect(errorApiResponseBody(error)).toEqual({
-            message: 'Validation failed.',
-            error: 'Validation failed.',
-            errorCode: 'validation_failed'
-        })
-    })
 
     it('sends a 500 when the returned data cannot be serialized', async () => {
         setResponseOptions({ onServerError: () => undefined })

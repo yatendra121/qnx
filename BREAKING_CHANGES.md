@@ -121,6 +121,7 @@ These compile and run, but behave differently. Check each one.
 | 0.x | 1.0 | What to do |
 | --- | --- | --- |
 | A function that returned nothing continued to the next handler. A route usually ended in a 404, and middleware let the request through, even while a callback was still checking it | Only `next()` continues, as in plain Express. Returning nothing sends `204 No Content` from a function that takes only `req`, and sends nothing from one that takes `res` too | Middleware: take `next` and call it, also in `app.use()` and `router.use()`. Otherwise no request gets past it. Route: return the value to send, or call `res.sendStatus(204)` if the function takes `res`. Name every parameter: `(...args)` counts as `(req)` |
+| A ZodError thrown in a handler, such as by `schema.parse(req.body)`, sent a 400 with the field errors | It sends a 500 and goes to `onServerError`, like any other unexpected error, because the invalid data may be your own | Search your handlers for `.parse(` and `.parseAsync(`. Pass those schemas to `apiHandler`, which sends the 400: `apiHandler({ body: schema }, async (req) => ...)`. Where you can't yet, convert the error in `mapError`, as [the README](packages/response/README.md#limitations) shows |
 | Unexpected errors sent `serverError` with the stack | Only the `serverErrorMessage` is sent, also in development | Read the details in the server log. `onServerError` receives them, or `console.error` without it |
 | Errors from Express and its middleware, such as malformed JSON, were sent as a 500 | They have their own status, such as 400, 413 or 503 | |
 | Errors could be sent with status 200 through `setErrorCodes` | Errors have their real status | Update clients that only read the body |
@@ -170,7 +171,7 @@ A 1.0 error body:
 - Every part is checked before responding, so the client gets one 400 with the field errors of all three. Each field is keyed by its name, such as `email`. An error about a whole part, such as a missing body, is keyed `body`, `query` or `params`.
 - `req.body`, `req.query` and `req.params` are replaced with the schemas' output, so coercions and defaults apply, and TypeScript knows their types. This works with Express 5's read-only `req.query` too.
 - A schema key other than `body`, `query` or `params`, or a value that isn't a schema, throws when the route is registered, not on the first request. Since 1.0.0-beta.3, so does a schema that is `undefined`, such as `{ body: undefined }`, which skipped validation in earlier betas. Leave the key out instead.
-- Schemas are optional. `apiHandler(async (req) => ...)` still works, and a ZodError thrown by `schema.parse()` in your function still sends a 400.
+- Schemas are optional: `apiHandler(async (req) => ...)` still works. But a ZodError that `schema.parse()` throws in your function is now a 500, see [Behaviour that changed without an error](#behaviour-that-changed-without-an-error).
 
 ```ts
 import express from 'express'
@@ -219,7 +220,7 @@ app.use(apiErrorHandler)
 | Option | What it does |
 | --- | --- |
 | `onServerError(error, req)` | Called for every error that ends as a 5xx, after the response is sent, for example to log it. Without it, errors go to `console.error` |
-| `mapError(error, req)` | Turns errors that aren't an `ApiError`, such as a database's unique-key error, into one, so handlers need no try/catch. Return `undefined` for the errors it doesn't convert, to keep their usual response. Since 1.0.0-beta.7 it also receives ZodErrors and Express's 4xx errors, such as malformed JSON |
+| `mapError(error, req)` | Turns errors that aren't an `ApiError`, such as a database's unique-key error, into one, so handlers need no try/catch. Return `undefined` for the errors it doesn't convert, to keep their usual response. Since 1.0.0-beta.7 it also receives Express's 4xx errors, such as malformed JSON |
 | `serverErrorMessage` | The `message` of a 500 for an unexpected error |
 
 ```ts
@@ -295,7 +296,7 @@ app.use(apiErrorHandler)
 
 ### If you used an earlier 1.0 beta
 
-Two things changed in handlers after 1.0.0-beta.6, and two in errors after 1.0.0-beta.8.
+Two things changed in handlers after 1.0.0-beta.6, and three in errors after 1.0.0-beta.8.
 
 **Only `next()` continues.** Up to beta.6, middleware in `app.use()` and `router.use()` continued when it returned nothing, and a route that takes `res` sent a 204 when it returned nothing. See the first row of [Behaviour that changed without an error](#behaviour-that-changed-without-an-error).
 
@@ -332,6 +333,8 @@ export const handlerWithAuth = <Schemas extends RequestSchemas>(
 **Field errors are checked and tidied after beta.8.** Creating an error, or calling `.setErrors()`, throws a `TypeError` unless each field has a message or a list of messages. A field that is `undefined`, `null` or an empty list is left out, and a repeated message is kept once. When no field has an error, `error.errors` is `undefined`; up to beta.8 it could be `{}`. Update `@qnx/errors` and `@qnx/response` together, because `@qnx/response` now needs the new `ApiFieldErrors`.
 
 **A status has one `errorCode` after beta.8.** Without a `code` of its own, a 401 now sends `unauthenticated` and a 500 sends `server_error`, as `UnauthenticatedUserError` and `ServerError` do. Up to beta.8, `new ApiError(message, { status: 401 })` and `.setStatusCode(401)` sent `unauthorized`, and with a 500, `internal_server_error`. Check your clients for those two codes.
+
+**A ZodError is a 500 after beta.8.** Up to beta.8, a ZodError thrown in your own code, such as by `schema.parse(req.body)`, sent a 400, while the errors of other validation libraries sent a 500. Requests that fail an `apiHandler` schema still get a 400, whichever library you use. See the second row of [Behaviour that changed without an error](#behaviour-that-changed-without-an-error) for what to do. If your `mapError` turned ZodErrors into a `ServerError`, you can delete that.
 
 ## @qnx/client
 

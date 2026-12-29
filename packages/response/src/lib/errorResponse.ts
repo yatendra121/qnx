@@ -2,8 +2,6 @@ import { STATUS_CODES } from 'node:http'
 import { ApiError, ApiFieldErrors, ValidationError } from '@qnx/errors'
 import type { Request as ExRequest, Response as ExResponse } from 'express'
 import { ApiResponse } from './apiResponse'
-import { fieldKey } from './fieldKey'
-import type { PathSegment } from './fieldKey'
 import { responseOptions } from './options'
 
 /**
@@ -12,14 +10,15 @@ import { responseOptions } from './options'
  * `errorApiResponse(res, new ForbiddenError())`. Errors are handled in this order:
  *
  * 1. `ApiError` and its subclasses: its status, message, field errors and code.
- * 2. The `mapError` option, when it returns an `ApiError`. It comes before the rules below, so it
- *    can change them.
- * 3. A ZodError: 400 with the field errors, like a `ValidationError`.
- * 4. An error from Express or its middleware (http-errors): its status and message. Examples are
+ * 2. The `mapError` option, when it returns an `ApiError`. It comes before the next rule, so it
+ *    can change Express's errors too.
+ * 3. An error from Express or its middleware (http-errors): its status and message. Examples are
  *    malformed JSON (400), a body that is too large (413), a malformed URL parameter (400) and a
  *    timeout (503). A message that isn't safe to show (`expose: false`), such as a missing file's
  *    path from `res.sendFile`, is replaced by the status text.
- * 5. Anything else: 500, like a `ServerError`, with the `serverErrorMessage` option.
+ * 4. Anything else: 500, like a `ServerError`, with the `serverErrorMessage` option. That includes
+ *    what a validation library throws in your own code, such as from `schema.parse()`. To validate
+ *    a request, pass the schema to `apiHandler`.
  *
  * Every 5xx, including a thrown `ServerError`, is passed to `onServerError` (or `console.error`
  * without it). Every error response has `message`, `error` and `errorCode`, plus `errors`
@@ -141,17 +140,9 @@ const bodyHeaders: ReadonlySet<string> = new Set([
 function describeError(error: unknown, req: ExRequest | undefined): ErrorReply {
     try {
         if (error instanceof ApiError) return describeApiError(error)
-        // Before the rules below, so an app can change them: a ZodError from its own data, for
-        // example, is a bug to log rather than the client's mistake.
+        // Before the rule below, so an app can change Express's errors too.
         const mapped = mapError(error, req)
         if (mapped) return describeApiError(mapped)
-        if (isZodError(error)) {
-            const errors = new ApiFieldErrors()
-            for (const issue of error.issues) {
-                errors.addError(fieldKey(issue.path), issue.message)
-            }
-            return describeApiError(new ValidationError('Validation failed.', { errors }))
-        }
         if (isHttpError(error)) {
             // An error that isn't safe to show, such as a missing file from res.sendFile, whose
             // message has its path on the server, gets its status text: "Not Found".
@@ -162,7 +153,7 @@ function describeError(error: unknown, req: ExRequest | undefined): ErrorReply {
             }
         }
     } catch {
-        // A thrown value that can't be read, such as one whose `name` getter throws, or whose
+        // A thrown value that can't be read, such as one whose `expose` getter throws, or whose
         // field errors were overwritten with something else, is a 500 too.
     }
     return { status: 500, message: responseOptions.serverErrorMessage }
@@ -260,26 +251,6 @@ function isHttpError(
 /** Sent with any other status, an error would look like a success, or the response would throw. */
 function isErrorStatus(status: unknown): status is number {
     return typeof status === 'number' && Number.isInteger(status) && status >= 400 && status <= 599
-}
-
-/** The part of a ZodError this package reads, so it needs no zod types. */
-interface ZodLikeError {
-    issues: ReadonlyArray<{ readonly path: ReadonlyArray<PathSegment>; readonly message: string }>
-}
-
-/**
- * Detects a ZodError by shape rather than `instanceof`, so errors thrown by a different
- * zod module instance (e.g. zod v3, or a duplicated install) are still treated as
- * validation errors instead of falling through to a 500 server error.
- * zod classic and v3 name the error 'ZodError'; zod-mini throws the core '$ZodError'.
- */
-function isZodError(error: unknown): error is ZodLikeError {
-    // Anything can be thrown or rejected, including null and undefined (`Promise.reject()`).
-    return (
-        isObject(error) &&
-        (error.name === 'ZodError' || error.name === '$ZodError') &&
-        Array.isArray(error.issues)
-    )
 }
 
 /** An object or function, whose properties can be read safely. Thrown values can be anything. */

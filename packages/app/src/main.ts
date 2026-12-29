@@ -130,62 +130,34 @@ app.get(
     })
 )
 
-app.get(
-    '/zod-foreign-error',
-    apiHandler(async () => {
-        // Simulates a ZodError thrown by a different zod module instance
-        // (e.g. zod v3 or a duplicated install), where instanceof would fail.
-        const error = new Error('Email is required.')
-        error.name = 'ZodError'
-        Object.assign(error, { issues: [{ path: ['email'], message: 'Email is required.' }] })
-        throw error
-    })
-)
-
 app.post(
     '/zod-validation-error',
-    apiHandler(async (req) => {
-        const UserSchema = z.object({
-            name: z.string(),
-            email: z.string()
-        })
-
-        const userData = UserSchema.parse(req.body)
-
-        return initializeApiResponse().setData(userData).setMessage('User created successfully.')
+    apiHandler({ body: z.object({ name: z.string(), email: z.string() }) }, async (req) => {
+        return initializeApiResponse().setData(req.body).setMessage('User created successfully.')
     })
 )
+
+const postsSchema = z.object({
+    addresses: z.array(z.string()),
+    posts: z.array(
+        z.object({
+            title: z.string(),
+            tagUsers: z.array(z.string())
+        })
+    )
+})
 
 app.post(
     '/zod-validation-error/array',
-    apiHandler(async (req) => {
-        const UserSchema = z.object({
-            addresses: z.array(z.string()),
-            posts: z.array(
-                z.object({
-                    title: z.string(),
-                    tagUsers: z.array(z.string())
-                })
-            )
-        })
-
-        const userData = UserSchema.parse(req.body)
-
-        return initializeApiResponse().setData(userData).setMessage('User created successfully.')
+    apiHandler({ body: postsSchema }, async (req) => {
+        return initializeApiResponse().setData(req.body).setMessage('User created successfully.')
     })
 )
 
 app.post(
     '/zod-mini-validation-error',
-    apiHandler(async (req) => {
-        // zod-mini errors carry name '$ZodError' instead of 'ZodError'
-        const UserSchema = zm.object({
-            email: zm.string()
-        })
-
-        const userData = UserSchema.parse(req.body)
-
-        return initializeApiResponse().setData(userData).setMessage('User created successfully.')
+    apiHandler({ body: zm.object({ email: zm.string() }) }, async (req) => {
+        return initializeApiResponse().setData(req.body).setMessage('User created successfully.')
     })
 )
 

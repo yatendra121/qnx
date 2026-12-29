@@ -76,7 +76,7 @@ describe('apiHandler with schemas', () => {
         expect(response.body.error).toBe(response.body.message)
     })
 
-    it('uses dotted keys for nested fields, like a thrown ZodError', async () => {
+    it('uses dotted keys for nested fields', async () => {
         const route = apiHandler({ body }, async () => 'ok')
         const response = await request(appWith(route))
             .post('/items/1')
@@ -90,18 +90,11 @@ describe('apiHandler with schemas', () => {
             .min(8, 'Too weak.')
             .regex(/\d/, 'Too weak.')
             .regex(/[A-Z]/, 'No capital.')
-        const schema = z.object({ password })
-        const expected = { password: ['Too weak.', 'No capital.'] }
+        const route = apiHandler({ body: z.object({ password }) }, () => 'ok')
 
-        const validated = await request(appWith(apiHandler({ body: schema }, () => 'ok')))
-            .post('/items/1')
-            .send({ password: 'abc' })
-        const thrown = await request(appWith(apiHandler((req) => void schema.parse(req.body))))
-            .post('/items/1')
-            .send({ password: 'abc' })
+        const response = await request(appWith(route)).post('/items/1').send({ password: 'abc' })
 
-        expect(validated.body.errors).toEqual(expected)
-        expect(thrown.body).toEqual(validated.body)
+        expect(response.body.errors).toEqual({ password: ['Too weak.', 'No capital.'] })
     })
 
     it("keys an error about a whole part by the part's name", async () => {
@@ -235,6 +228,23 @@ describe('apiHandler with schemas', () => {
             )
         )
     })
+
+    // Each of these exists on Object.prototype.
+    it.each(['constructor', 'toString', 'hasOwnProperty', 'valueOf'])(
+        'sends the error of a body field named "%s"',
+        async (key) => {
+            const route = apiHandler({ body: z.record(z.string(), z.number()) }, () => 'ok')
+
+            const response = await request(appWith(route))
+                .post('/items/1')
+                .set('Content-Type', 'application/json')
+                .send(`{"${key}":"not a number"}`)
+
+            expect(response.status).toBe(400)
+            expect(Object.keys(response.body.errors)).toEqual([key])
+            expect(response.body.error).toBe(response.body.errors[key][0])
+        }
+    )
 
     it('lets the function change the validated parts', async () => {
         const app = appWith(

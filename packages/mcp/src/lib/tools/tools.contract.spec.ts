@@ -422,7 +422,7 @@ describe('@qnx/client guidance classifies every real response (B3)', () => {
             server.get('/unexpected', handler(async () => { throw new Error('secret detail') }))
             server.get('/void', handler(async () => undefined))
             server.get('/html', (_req, res) => { res.status(502).type('html').send('<h1>Bad gateway</h1>') })
-            server.post('/needs-body', handler(async (req) => z.object({ name: z.string() }).parse(req.body)))
+            server.post('/needs-body', handler({ body: z.object({ name: z.string() }) }, async (req) => req.body))
         })
         const fetchFromApp = (path: string, init?: RequestInit) => fetch(app.base + path, init)
         // The docs' helper, then the guide's: the last one assigned is what the tests run.
@@ -811,8 +811,8 @@ describe('get-guide code runs against the real packages', () => {
                 app.get(
                     '/conflict',
                     apiHandler(async () => { throw new ApiError('Conflict.', { status: 409 }) }))
-            app.get('/zod',
-                    apiHandler(async () => z.string().parse(1)))
+            app.get('/invalid',
+                    apiHandler({ query: z.object({ page: z.string() }) }, async () => 1))
             app.post('/json',
                     apiHandler(async (req) => req.body))
                 app.use(qnxResponse.apiErrorHandler)
@@ -829,7 +829,7 @@ describe('get-guide code runs against the real packages', () => {
                 status: 409,
                 json: { message: 'Conflict.' }
             })
-        expect((await server.request('GET', '/zod')).status).toBe(400)
+        expect((await server.request('GET', '/invalid')).status).toBe(400)
             const malformed = await fetch(`${server.base}/json`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -1003,7 +1003,7 @@ describe('diagnose-error recognises what the libraries really throw', () => {
         ['qnx-errors-version-mismatch', `SyntaxError: The requested module '@qnx/errors' does not provide an export named 'errorCodes'`],
         ['qnx-errors-version-mismatch', `SyntaxError: The requested module '@qnx/errors' does not provide an export named 'NotFoundError'`],
         ['handler-returned-nothing', '<pre>Cannot DELETE /items/1</pre>'],
-        ['request-body-empty', '{"errors":{"":["Invalid input: expected object, received undefined"]},"error":"Invalid input: expected object, received undefined"}'],
+        ['request-body-empty', '{"errors":{"body":["Invalid input: expected object, received undefined"]},"error":"Invalid input: expected object, received undefined"}'],
         ['server-error-in-response', '{"serverError":{"name":"Error","message":"x","stack":"Error: x"}}'],
         ['error-logged-as-empty-object', '{"error":{},"level":"error","message":"Something went wrong"}'],
         ['logs-directory-failure', `Error: EEXIST: file already exists, mkdir 'logs'`],

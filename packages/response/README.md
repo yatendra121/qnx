@@ -25,6 +25,7 @@ app.get('/users/:id', apiHandler({ params: userParams }, async (req) => {
 - [Errors](#errors)
 - [Options](#options)
 - [Middleware and authentication](#middleware-and-authentication)
+- [Limitations](#limitations)
 - [API reference](#api-reference)
 - [Upgrading from 0.x](#upgrading-from-0x)
 
@@ -245,7 +246,7 @@ An invalid request gets a 400 with the errors of every field:
 - Nested fields have dotted keys, such as `address.city` or `tags.0`.
 - An error about a whole part, such as a body that is a list instead of an object, has the key `body`, `query` or `params`.
 - The parsed values replace `req.body` and `req.query` for later handlers too, and `req.params` for later handlers of the same route: Express sets the params again for each route. `z.object()` removes the fields it doesn't list, so in middleware that checks only some of them, use `z.looseObject()`.
-- A ZodError you didn't catch, for example from `schema.parse()`, is sent as the same 400. For data that isn't the client's input, use `safeParse`.
+- An error that a validation library throws in your own code, such as from `schema.parse()`, is a 500, because the data may not be the client's. See [Limitations](#limitations).
 
 ### Types without a schema
 
@@ -329,9 +330,8 @@ export class PaymentRequiredError extends ApiError {
 | --- | --- |
 | From `@qnx/errors`, or your own `ApiError` class | Its status, message, code and field errors |
 | One that [`mapError`](#convert-errors-from-other-libraries) converts | That error's response |
-| A ZodError | 400 `validation_failed` with field errors |
 | From Express or its middleware | Its own status: 400 for malformed JSON, 413 for a body that is too large, 404 for a missing file, 503 for a timeout |
-| Anything else | 500 `server_error` with a general message. The details go to [`onServerError`](#log-server-errors) |
+| Anything else, such as an error from a database or a validation library | 500 `server_error` with a general message. The details go to [`onServerError`](#log-server-errors) |
 
 An error thrown after the response was sent, or after `next()` was called, can't reach the client. It goes to `onServerError` instead.
 
@@ -380,11 +380,7 @@ setResponseOptions({
 
 Some libraries, such as drizzle, wrap the database error: check `error.cause` too.
 
-`mapError` receives every error that isn't an `ApiError`, so it can also change the 400 of a ZodError or malformed JSON. If your schemas validate every request, for example, a ZodError can only come from your own data, and is a bug to log. Add this to your `mapError`:
-
-```ts
-if (error instanceof z.ZodError) return new ServerError() // onServerError gets the ZodError
-```
+`mapError` receives every error that isn't an `ApiError`, so it can also change the 400 of malformed JSON.
 
 ## Middleware and authentication
 
@@ -467,6 +463,45 @@ declare global {
 ```
 
 Or annotate the request of one handler: `apiHandler(async (req: TeamRequest) => ...)`. With schemas, use `ValidatedRequest<typeof schemas, TeamRequest>`.
+
+## Limitations
+
+### Errors from `schema.parse()`
+
+`apiHandler` can tell that a request is invalid only from the schemas you pass to it. When your own code calls the validation library, as in `schema.parse(req.body)`, invalid data gets a 500. [Standard Schema](https://standardschema.dev) defines how a schema returns its errors, but not what `parse()` throws, and that is different in every library.
+
+Pass the schema to `apiHandler` where you can. Where you can't yet, convert your library's error in `mapError`. With zod:
+
+```ts
+import { ApiFieldErrors, ValidationError } from '@qnx/errors'
+import { setResponseOptions } from '@qnx/response'
+import { ZodError } from 'zod'
+
+setResponseOptions({
+  mapError: (error) => {
+    if (error instanceof ZodError) {
+      const errors = new ApiFieldErrors()
+      for (const { path, message } of error.issues) errors.addError(path.join('.'), message)
+      return new ValidationError('Validation failed', { errors })
+    }
+    return undefined // any other error is handled as usual
+  }
+})
+```
+
+For another library, change the error class, the list and the field name:
+
+| Library | Error class | List | Field name |
+| --- | --- | --- | --- |
+| zod | `ZodError` | `error.issues` | `path.join('.')` |
+| valibot | `ValiError` | `error.issues` | `path?.map((item: { key: unknown }) => item.key).join('.') ?? ''` |
+| yup, with `abortEarly: false` | `yup.ValidationError` | `error.inner` | `path?.match(/[^.[\]"]+/g)?.join('.') ?? ''` |
+
+`mapError` can't tell whose data was invalid. With this, your own invalid data, such as a database row, is a 400 with its field names too, and isn't logged.
+
+### Lookups inside a schema
+
+Do database lookups in the handler, not in an async check of a schema. With Zod 4, `apiHandler` runs an async check such as `.refine(async ...)` twice, and if it throws, Node stops the server ([colinhacks/zod#6774](https://github.com/colinhacks/zod/issues/6774)).
 
 ## API reference
 

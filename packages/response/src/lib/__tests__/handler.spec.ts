@@ -747,9 +747,9 @@ describe('apiHandler with hostile thrown values', () => {
                 Object.defineProperties(
                     {},
                     {
-                        name: {
+                        expose: {
                             get: () => {
-                                throw new Error('name')
+                                throw new Error('expose')
                             }
                         },
                         message: {
@@ -1179,10 +1179,6 @@ describe('apiHandler with responses sent later: sendFile, download and render', 
                 apiHandler(async () => new NotFoundError('User not found.'))
             )
             app.get(
-                '/zod',
-                apiHandler(() => z.object({ name: z.string() }).safeParse({}).error)
-            )
-            app.get(
                 '/unexpected',
                 apiHandler(() => Promise.reject(secret).catch((error: unknown) => error))
             )
@@ -1194,9 +1190,6 @@ describe('apiHandler with responses sent later: sendFile, download and render', 
                 error: 'User not found.',
                 errorCode: 'not_found'
             })
-            const invalid = await request(app).get('/zod')
-            expect(invalid.status).toBe(400)
-            expect(invalid.body.errors).toHaveProperty('name')
             expect(onServerError).not.toHaveBeenCalled()
 
             const unexpected = await request(app).get('/unexpected')

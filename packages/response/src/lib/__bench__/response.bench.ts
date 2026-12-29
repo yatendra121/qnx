@@ -35,9 +35,6 @@ const next: NextFunction = () => undefined
 setResponseOptions({ onServerError: () => undefined })
 
 const user = { id: 1, name: 'Alice', email: 'alice@example.com', roles: ['admin'] }
-const zodError = z
-    .object({ email: z.email(), name: z.string().min(2), tags: z.array(z.string()) })
-    .safeParse({ email: 'nope', name: 'a', tags: [1, 2, 3] }).error
 
 test('send a success response', async ({ bench }) => {
     await bench.compare(
@@ -69,9 +66,6 @@ test('send an error response', async ({ bench }) => {
                     }
                 })
             )
-        }),
-        bench('ZodError, 5 issues', () => {
-            errorApiResponse(res, zodError)
         }),
         bench('unexpected Error (500)', () => {
             errorApiResponse(res, new Error('boom'))

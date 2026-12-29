@@ -31,7 +31,7 @@ const examples: Record<Pattern, { description: string; code: string; language?: 
 npm install -D @types/express # TypeScript only`
     },
     'async-handler': {
-        description: 'Wrap any Express route with apiHandler. Return a value to respond, or throw to send an error. It catches @qnx/errors classes, ZodError and any other error, and sends the matching response. See handler-return-values for what each return does, zod-validation to validate the request before it runs, and server-error to log and convert unexpected errors.',
+        description: 'Wrap any Express route with apiHandler. Return a value to respond, or throw to send an error. It catches every error and sends the matching response: an @qnx/errors class sends its own status, and an unexpected error a 500. See handler-return-values for what each return does, zod-validation to validate the request before it runs, and server-error to log and convert unexpected errors.',
         code: `// BEFORE: callback-style with manual error handling
 router.get('/users', (req, res) => {
     connection.query('SELECT * FROM users', (err, rows) => {
@@ -203,7 +203,7 @@ throw new ValidationError('Validation failed', {
 // ✅ The request body, query or params — pass schemas instead: see zod-validation`
     },
     'zod-validation': {
-        description: 'Pass schemas for body, query and params as the first argument of apiHandler. They are checked before your function runs: an invalid request gets 400 { message: firstMsg, error: firstMsg, errors: { "field.path": [msg] } } with the errors of every part, and your function receives req.body, req.query and req.params as the schemas\' typed output, with defaults and coercions applied. Any Standard Schema works: zod 4, zod/mini, valibot, ArkType. A ZodError thrown inside the function, for example from schema.parse(), gets the same 400. Nested paths use dot notation. A failure on the whole value, such as a missing request body, uses the key "". Needs a JSON body parser such as express.json().',
+        description: 'Pass schemas for body, query and params as the first argument of apiHandler. They are checked before your function runs: an invalid request gets 400 { message: firstMsg, error: firstMsg, errors: { "field.path": [msg] } } with the errors of every part, and your function receives req.body, req.query and req.params as the schemas\' typed output, with defaults and coercions applied. Any Standard Schema works: zod 4, zod/mini, valibot, ArkType. An error that a validation library throws inside the function, such as from schema.parse(), is a 500: pass the schema to apiHandler instead. Where that is not possible yet, convert it in mapError (see server-error): check for the library\'s error class, add each of its errors to an ApiFieldErrors, and return a ValidationError with them. Nested paths use dot notation. A failure on a whole part, such as a missing request body, uses the key "body", "query" or "params". Needs a JSON body parser such as express.json().',
         code: `import { z } from 'zod'
 import { apiHandler, initializeApiResponse } from '@qnx/response'
 
@@ -273,11 +273,11 @@ throw new UnauthenticatedUserError('Session expired.')
 return errorApiResponse(res, new UnauthenticatedUserError())`
     },
     'server-error': {
-        description: `Any error that isn't an \`ApiError\`, a ZodError or one from Express's own middleware, such as body-parser, is unexpected: it's sent as a 500 with only \`serverErrorMessage\` ("Something went wrong. Please try again."), and passed to \`onServerError\`. Its message and stack trace are never sent to the client, not even in development: read them in the server log.
+        description: `Any error that isn't an \`ApiError\` or one from Express's own middleware, such as body-parser, is unexpected: it's sent as a 500 with only \`serverErrorMessage\` ("Something went wrong. Please try again."), and passed to \`onServerError\`. Its message and stack trace are never sent to the client, not even in development: read them in the server log.
 
 | You throw | Status | Body | \`onServerError\` called |
 | --- | --- | --- | --- |
-| \`new Error('...')\`, or any other unknown value | 500 | \`{ message, error, errorCode: 'server_error' }\` | Yes |
+| \`new Error('...')\`, a validation library's error from \`schema.parse()\`, or any other unknown value | 500 | \`{ message, error, errorCode: 'server_error' }\` | Yes |
 | An error \`mapError\` converts to a 4xx, such as a database unique violation | The \`ApiError\`'s status | The \`ApiError\`'s body | No |
 | \`new ServerError('Safe text')\` | 500 | \`{ message: 'Safe text', error: 'Safe text', errorCode: 'server_error' }\` | Yes, like every 5xx |
 | \`new ApiError('Safe text', { status: 503 })\` | 503 | \`{ message: 'Safe text', error: 'Safe text', errorCode: 'service_unavailable' }\` | Yes, like every 5xx |
@@ -385,7 +385,7 @@ export function registerResponsePatternTool(server: McpServer) {
         'get-response-docs',
         {
             ...readOnlyTool('@qnx/response docs'),
-            description: 'Get documentation for @qnx/response — Express handler utilities that standardize HTTP response shapes. apiHandler auto-catches @qnx/errors and ZodErrors; initializeApiResponse controls the success response body. Read handler-return-values and server-error before shipping. Pass "all" for the full reference.',
+            description: 'Get documentation for @qnx/response — Express handler utilities that standardize HTTP response shapes. apiHandler validates requests with schemas and turns thrown errors into responses; initializeApiResponse controls the success response body. Read handler-return-values and server-error before shipping. Pass "all" for the full reference.',
             inputSchema: {
                 pattern: z.enum(patterns).describe(patterns.join(' | '))
             }

@@ -7,7 +7,7 @@ export type PathSegment = PropertyKey | { readonly key: PropertyKey }
  *
  * @internal
  */
-export function fieldKey(path: ReadonlyArray<PathSegment> | undefined, rootKey = ''): string {
+export function fieldKey(path: ReadonlyArray<PathSegment> | undefined, rootKey: string): string {
     if (!path?.length) return rootKey
     // String() rather than join(), which throws on a symbol segment.
     return path

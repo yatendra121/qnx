@@ -51,9 +51,9 @@ export function apiHandler<
     Res extends AnyResponse = ExResponse
 >(func: ExecuteFun<Req, Res>): AsyncHandler
 /**
- * Validates the request first, with a zod 4 (or any Standard Schema) schema for each of `body`,
- * `query` and `params`. Invalid requests get a 400 with every field error, and your function
- * receives the parsed values, typed:
+ * Validates the request first, with a schema for each of `body`, `query` and `params`, from zod,
+ * valibot, ArkType or any other Standard Schema library. Invalid requests get a 400 with every
+ * field error, and your function receives the parsed values, typed:
  *
  * ```ts
  * router.post('/users', apiHandler({ body: createUserSchema }, async (req) => {
