@@ -4,7 +4,7 @@ export type ApiResponseErrors = Record<string, string[]>
 /**
  * Field errors as you pass them: one message or a list per field,
  * `{ email: 'Email is required.' }` or `{ email: ['Too short.', 'Needs a digit.'] }`. To collect
- * them one check at a time, use a `FieldErrorCollection`.
+ * them one check at a time, use `ApiFieldErrors`.
  */
 export type FieldErrors = Record<string, string | string[]>
 
@@ -12,7 +12,7 @@ export type FieldErrors = Record<string, string | string[]>
  * Collects field errors one check at a time, so you can throw all of them at once:
  *
  * ```ts
- * const errors = new FieldErrorCollection()
+ * const errors = new ApiFieldErrors()
  * if (!email) errors.addError('email', 'Email is required.')
  * if (password.length < 8) errors.addError('password', 'Use at least 8 characters.')
  * if (errors.hasErrors()) throw new ValidationError('Validation failed', { errors })
@@ -21,7 +21,7 @@ export type FieldErrors = Record<string, string | string[]>
  * It holds only the messages of each field. The status, `code` and `cause` belong to the error
  * you throw.
  */
-export class FieldErrorCollection {
+export class ApiFieldErrors {
     // A Map, because field names can come from the request, and an object already has something
     // under a name such as "constructor". A Set, so a message isn't repeated.
     private readonly fields = new Map<string, Set<string>>()
@@ -44,13 +44,13 @@ export class FieldErrorCollection {
 
     /**
      * Adds the errors of several fields: an object with one message or a list per field, such as
-     * `{ email: 'Email is required.' }`, or another collection. A field that is undefined, null or
+     * `{ email: 'Email is required.' }`, or another `ApiFieldErrors`. A field that is undefined, null or
      * an empty list has no errors, so it isn't added.
      *
      * @throws TypeError for any other structure, such as a nested object.
      */
-    addErrors(errors: FieldErrors | FieldErrorCollection): this {
-        const fields = isCollection(errors) ? errors.toJSON() : errors
+    addErrors(errors: FieldErrors | ApiFieldErrors): this {
+        const fields = isApiFieldErrors(errors) ? errors.toJSON() : errors
         if (typeof fields !== 'object' || fields === null || Array.isArray(fields)) {
             throw new TypeError(
                 "Field errors must be an object, such as { email: 'Email is required.' }."
@@ -67,7 +67,7 @@ export class FieldErrorCollection {
         return field === undefined ? this.fields.size > 0 : this.fields.has(field)
     }
 
-    /** Removes all errors. An error that was created from this collection keeps its own copy. */
+    /** Removes all errors. An error you created with them keeps its own copy. */
     clear(): this {
         this.fields.clear()
         return this
@@ -75,8 +75,8 @@ export class FieldErrorCollection {
 
     /**
      * The errors as a plain object with a list per field, `{ email: ['Email is required.'] }`.
-     * `JSON.stringify`, `res.json` and JSON loggers use it too. Changing it doesn't change the
-     * collection.
+     * `JSON.stringify`, `res.json` and JSON loggers use it too. It is a copy, so changing it
+     * changes nothing here.
      */
     toJSON(): ApiResponseErrors {
         // fromEntries makes a field named "__proto__" an own property instead of the prototype.
@@ -86,7 +86,7 @@ export class FieldErrorCollection {
     }
 }
 
-/** Unlike `instanceof`, also true for a collection from another copy of this package (ESM and CJS). */
-function isCollection(errors: FieldErrors | FieldErrorCollection): errors is FieldErrorCollection {
+/** Unlike `instanceof`, also true for one from another copy of this package (ESM and CJS). */
+function isApiFieldErrors(errors: FieldErrors | ApiFieldErrors): errors is ApiFieldErrors {
     return typeof errors?.toJSON === 'function'
 }

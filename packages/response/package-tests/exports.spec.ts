@@ -130,11 +130,11 @@ describe('an app that loads @qnx/errors twice (ESM and CJS)', () => {
         })
     })
 
-    it("takes the other copy's FieldErrorCollection in setErrors", async () => {
+    it("takes the other copy's ApiFieldErrors in setErrors", async () => {
         const [[, loadEsm], [, loadCjs]] = formats
         const { response } = await loadEsm()
         const { errors: cjsErrors } = await loadCjs()
-        const errors = new cjsErrors.FieldErrorCollection().addError('email', 'Email is invalid.')
+        const errors = new cjsErrors.ApiFieldErrors().addError('email', 'Email is invalid.')
         const app = express()
         app.get(
             '/',

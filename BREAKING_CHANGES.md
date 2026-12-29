@@ -67,7 +67,7 @@ TypeScript reports each of these, except where the error is `any`, as `err` is i
 | `super(message, 404)` in your own classes | `super(message, { status: 404 })` |
 | `error.getCode()`, `error.errorCode` | `error.status` |
 | `error.getErrorResponse()?.errors`, `error.errorResponse` | `error.errors` |
-| `ApiResponseErrorsValue.getInstance()` | `new FieldErrorCollection()`, with the same `addError(key, message)` and `hasErrors()` |
+| `ApiResponseErrorsValue.getInstance()` | `new ApiFieldErrors()`, with the same `addError(key, message)` and `hasErrors()` |
 | `.setError(key, message)` on it, which replaced every error | `.clear().addError(key, message)` |
 | `.getErrors()` and `{ errRes: errors.getErrorResponse() }` | `.toJSON()` and `{ errors }` |
 | `setErrorCodes({ VALIDATION_ERROR_CODE: 422 })` | Removed: statuses are fixed. For a 422, use `new ApiError(message, { status: 422, errors })`. Requests that fail an `apiHandler` schema always get a 400 |
@@ -88,7 +88,7 @@ TypeScript reports each of these, except where the error is `any`, as `err` is i
 ### New
 
 - `BadRequestError` (400), `NotFoundError` (404), `ForbiddenError` (403), `ConflictError` (409) and `TooManyRequestsError` (429). Replace your own copies of these classes with them.
-- `FieldErrorCollection` collects field errors one check at a time. Pass it as `errors` to any error class, or to `.setErrors()`.
+- `ApiFieldErrors` collects field errors one check at a time. Pass it as `errors` to any error class, or to `.setErrors()`.
 - Every class takes optional `{ errors, code, cause }`. Field errors can be a string or a list per field. `cause` is kept for logs and never sent.
 - `InvalidValueError`, `UnauthenticatedUserError` and `ServerError` keep their constructors. `ServerError`'s message is now optional.
 
@@ -107,7 +107,7 @@ TypeScript reports each of these. In JavaScript, a removed function is `undefine
 | `invalidApiResponse(res, errors)` | `throw new ValidationError('Validation failed', { errors })`, or `errorApiResponse(res, ...)` outside a handler |
 | `unauthenticateApiResponse(res)` | `throw new UnauthenticatedUserError()`, or `errorApiResponse(res, new UnauthenticatedUserError())` outside a handler |
 | `serverErrorApiResponse(res, error)` | `errorApiResponse(res, error)` |
-| `ApiResponseErrorsValue` | `FieldErrorCollection` from `@qnx/errors`, see [above](#code-that-no-longer-works) |
+| `ApiResponseErrorsValue` | `ApiFieldErrors` from `@qnx/errors`, see [above](#code-that-no-longer-works) |
 | `errorFormatter` (express-validator) | `formatWith(({ msg }) => [msg])` |
 | `resourceRoute(router, controller)` | Register each route with `router.get(...)` and `apiHandler` |
 | `.setError(message)` | `.setMessage(message)`. On an error response, `error` is always the same as `message` |
@@ -329,7 +329,7 @@ export const handlerWithAuth = <Schemas extends RequestSchemas>(
 
 `context` ran before the validation, and `getAuth` now runs after it. To send the 401 first, check who sent the request in a middleware before the handler, as [the README](packages/response/README.md#give-handlers-the-signed-in-user) shows.
 
-**Field errors are checked and tidied after beta.8.** Creating an error, or calling `.setErrors()`, throws a `TypeError` unless each field has a message or a list of messages. A field that is `undefined`, `null` or an empty list is left out, and a repeated message is kept once. When no field has an error, `error.errors` is `undefined`; up to beta.8 it could be `{}`. Update `@qnx/errors` and `@qnx/response` together, because `@qnx/response` now needs the new `FieldErrorCollection`.
+**Field errors are checked and tidied after beta.8.** Creating an error, or calling `.setErrors()`, throws a `TypeError` unless each field has a message or a list of messages. A field that is `undefined`, `null` or an empty list is left out, and a repeated message is kept once. When no field has an error, `error.errors` is `undefined`; up to beta.8 it could be `{}`. Update `@qnx/errors` and `@qnx/response` together, because `@qnx/response` now needs the new `ApiFieldErrors`.
 
 **A status has one `errorCode` after beta.8.** Without a `code` of its own, a 401 now sends `unauthenticated` and a 500 sends `server_error`, as `UnauthenticatedUserError` and `ServerError` do. Up to beta.8, `new ApiError(message, { status: 401 })` and `.setStatusCode(401)` sent `unauthorized`, and with a 500, `internal_server_error`. Check your clients for those two codes.
 

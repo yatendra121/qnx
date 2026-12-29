@@ -1,4 +1,4 @@
-import { FieldErrorCollection, ValidationError } from '@qnx/errors'
+import { ApiFieldErrors, ValidationError } from '@qnx/errors'
 import type { Request as ExRequest } from 'express'
 import { fieldKey } from './fieldKey'
 import type { PathSegment } from './fieldKey'
@@ -107,7 +107,7 @@ export function assertRequestSchemas(schemas: unknown) {
  * @internal
  */
 export async function validateRequest(req: ExRequest, schemas: RequestSchemas): Promise<void> {
-    const errors = new FieldErrorCollection()
+    const errors = new ApiFieldErrors()
     const parsed: PropertyDescriptorMap = {}
 
     for (const part of requestParts) {

@@ -91,15 +91,15 @@ export const packages: PackageInfo[] = [
             cls('ConflictError', 'new ConflictError(message = "This conflicts with existing data.", { errors?, code? }). Status 409, code defaults to "conflict"'),
             cls('TooManyRequestsError', 'new TooManyRequestsError(message = "Too many requests. Please try again later.", { code? }). Status 429, code defaults to "too_many_requests"'),
             cls('ServerError', 'new ServerError(message = "Something went wrong. Please try again.", { code?, cause? }). Status 500, code defaults to "server_error"'),
-            cls('FieldErrorCollection',
-                'new FieldErrorCollection(). Collects field errors to pass as errors: addError(field, message), addErrors(errors), hasErrors(field?), clear(), toJSON(). A repeated message of a field is kept once'
+            cls('ApiFieldErrors',
+                'new ApiFieldErrors(). Collects field errors to pass as errors: addError(field, message), addErrors(errors), hasErrors(field?), clear(), toJSON(). A repeated message of a field is kept once'
             ),
             type('ApiResponseErrors', 'ApiResponseErrors = Record<string, string[]>. Field errors as they are sent'),
             type('FieldErrors', 'FieldErrors = Record<string, string | string[]>. Field errors as you pass them: one message or a list per field'
             ),
             type(
                 'ApiErrorOptions',
-                'ApiErrorOptions = { errors?: FieldErrors | FieldErrorCollection; code?: string; cause?: unknown }. Shared by every error class; ApiError also takes status'
+                'ApiErrorOptions = { errors?: FieldErrors | ApiFieldErrors; code?: string; cause?: unknown }. Shared by every error class; ApiError also takes status'
             ),
             type(
                 'ApiErrorJSON',

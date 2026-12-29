@@ -1,7 +1,7 @@
 import {
     ApiError,
     ConflictError,
-    FieldErrorCollection,
+    ApiFieldErrors,
     InvalidValueError,
     NotFoundError,
     ServerError,
@@ -37,7 +37,7 @@ describe('ApiError', () => {
         ['false, from `{ errors: invalid && { ... } }`', false],
         ['an empty object', {}],
         ['only fields without errors', { email: [], name: undefined }],
-        ['an empty collection', new FieldErrorCollection()]
+        ['empty ApiFieldErrors', new ApiFieldErrors()]
     ])('has undefined errors, also in JSON, for %s', (_, none) => {
         const apiError = new ApiError('Declined.', {
             status: 402,

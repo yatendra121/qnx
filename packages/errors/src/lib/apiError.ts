@@ -1,13 +1,13 @@
-import { FieldErrorCollection } from './fieldErrorCollection'
-import type { ApiResponseErrors, FieldErrors } from './fieldErrorCollection'
+import { ApiFieldErrors } from './apiFieldErrors'
+import type { ApiResponseErrors, FieldErrors } from './apiFieldErrors'
 
 /** Options shared by every error class. `ApiError` also needs a `status`. */
 export interface ApiErrorOptions {
     /**
-     * Field errors, sent as `errors`: `{ email: 'Email is required.' }`, a list per field, or a
-     * `FieldErrorCollection`.
+     * Field errors, sent as `errors`: `{ email: 'Email is required.' }`, a list per field, or
+     * `ApiFieldErrors`.
      */
-    errors?: FieldErrors | FieldErrorCollection | undefined
+    errors?: FieldErrors | ApiFieldErrors | undefined
     /** A machine-readable code for clients, sent as `errorCode`, e.g. `'rate_limited'`. */
     code?: string | undefined
     /** The error that caused this one, such as a database error. Kept for logs, never sent. */
@@ -91,7 +91,7 @@ export class ApiError extends Error {
         this.status = status
         // The error's own copy, as a plain object, whichever form was passed. `||`, because in
         // JavaScript `errors` can also be the false of `{ errors: invalid && { ... } }`.
-        const collected = new FieldErrorCollection().addErrors(errors || {})
+        const collected = new ApiFieldErrors().addErrors(errors || {})
         this.errors = collected.hasErrors() ? collected.toJSON() : undefined
         this.code = code
     }

@@ -1,22 +1,22 @@
 import {
     ApiError,
     ConflictError,
-    FieldErrorCollection,
+    ApiFieldErrors,
     InvalidValueError,
     ValidationError
 } from '@qnx/errors'
 import type { FieldErrors } from '@qnx/errors'
 
-describe('FieldErrorCollection', () => {
+describe('ApiFieldErrors', () => {
     describe('addError', () => {
         it('collects one error', () => {
-            const errors = new FieldErrorCollection().addError('email', 'Email is required.')
+            const errors = new ApiFieldErrors().addError('email', 'Email is required.')
 
             expect(errors.toJSON()).toEqual({ email: ['Email is required.'] })
         })
 
         it('collects several fields, and several messages per field, in the order added', () => {
-            const errors = new FieldErrorCollection()
+            const errors = new ApiFieldErrors()
                 .addError('password', 'Use at least 8 characters.')
                 .addError('email', 'Email is required.')
                 .addError('password', 'Include a number.')
@@ -28,7 +28,7 @@ describe('FieldErrorCollection', () => {
         })
 
         it('keeps a repeated message of a field once', () => {
-            const errors = new FieldErrorCollection()
+            const errors = new ApiFieldErrors()
                 .addError('email', 'Required.')
                 .addError('email', 'Too short.')
                 .addError('email', 'Required.')
@@ -45,7 +45,7 @@ describe('FieldErrorCollection', () => {
         it.each(['constructor', 'toString', '__proto__', 'addError', ''])(
             'takes any field name: "%s"',
             (field) => {
-                const errors = new FieldErrorCollection()
+                const errors = new ApiFieldErrors()
                 expect(errors.hasErrors(field)).toBe(false)
 
                 errors.addError(field, 'Unknown field.').addError(field, 'Remove it.')
@@ -61,7 +61,7 @@ describe('FieldErrorCollection', () => {
         it.each([undefined, null, 5, ['Bad.'], { message: 'Bad.' }])(
             'throws a TypeError for the message %j, and adds nothing',
             (message) => {
-                const errors = new FieldErrorCollection()
+                const errors = new ApiFieldErrors()
 
                 expect(() => errors.addError('email', message as never)).toThrow(
                     new TypeError('Each error of "email" must be a string.')
@@ -73,7 +73,7 @@ describe('FieldErrorCollection', () => {
 
     describe('addErrors', () => {
         it('takes one message or a list per field', () => {
-            const errors = new FieldErrorCollection().addErrors({
+            const errors = new ApiFieldErrors().addErrors({
                 email: 'Email is required.',
                 password: ['Too short.', 'Needs a digit.']
             })
@@ -85,7 +85,7 @@ describe('FieldErrorCollection', () => {
         })
 
         it('adds to the errors that are already there, without repeating a message', () => {
-            const errors = new FieldErrorCollection()
+            const errors = new ApiFieldErrors()
                 .addError('email', 'Required.')
                 .addErrors({ email: ['Required.', 'Too short.'], name: 'Required.' })
 
@@ -95,9 +95,9 @@ describe('FieldErrorCollection', () => {
             })
         })
 
-        it('takes another collection, and leaves it unchanged', () => {
-            const address = new FieldErrorCollection().addError('city', 'Required.')
-            const errors = new FieldErrorCollection().addError('email', 'Required.')
+        it('takes another ApiFieldErrors, and leaves it unchanged', () => {
+            const address = new ApiFieldErrors().addError('city', 'Required.')
+            const errors = new ApiFieldErrors().addError('email', 'Required.')
 
             errors.addErrors(address).addError('city', 'Unknown city.')
 
@@ -111,7 +111,7 @@ describe('FieldErrorCollection', () => {
         // A validator can have a key for every field, and another API can send null for "none".
         it.each([undefined, null, []])('leaves out a field whose errors are %j', (none) => {
             const found = { email: none, age: 'Required.' } as FieldErrors
-            const errors = new FieldErrorCollection().addErrors(found)
+            const errors = new ApiFieldErrors().addErrors(found)
 
             expect(errors.toJSON()).toStrictEqual({ age: ['Required.'] })
             expect(errors.hasErrors('email')).toBe(false)
@@ -130,7 +130,7 @@ describe('FieldErrorCollection', () => {
             ['undefined', undefined],
             ['an error instead of its field errors', new ConflictError()]
         ])('throws a TypeError for %s', (_, wrong) => {
-            const errors = new FieldErrorCollection()
+            const errors = new ApiFieldErrors()
             expect(() => errors.addErrors(wrong as FieldErrors)).toThrow(TypeError)
             expect(() => errors.addErrors(wrong as FieldErrors)).toThrow(
                 /^(Field errors must be an object, such as|Each error of ".+" must be a string\.)/
@@ -139,8 +139,8 @@ describe('FieldErrorCollection', () => {
     })
 
     describe('hasErrors', () => {
-        it('is false for an empty collection', () => {
-            const errors = new FieldErrorCollection()
+        it('is false when there are no errors', () => {
+            const errors = new ApiFieldErrors()
 
             expect(errors.hasErrors()).toBe(false)
             expect(errors.addErrors({}).hasErrors()).toBe(false)
@@ -148,7 +148,7 @@ describe('FieldErrorCollection', () => {
         })
 
         it('tells whether there are any errors, or errors for one field', () => {
-            const errors = new FieldErrorCollection().addError('email', 'Required.')
+            const errors = new ApiFieldErrors().addError('email', 'Required.')
 
             expect(errors.hasErrors()).toBe(true)
             expect(errors.hasErrors('email')).toBe(true)
@@ -157,8 +157,8 @@ describe('FieldErrorCollection', () => {
     })
 
     describe('clear', () => {
-        it('removes all errors, and the collection can be used again', () => {
-            const errors = new FieldErrorCollection().addErrors({ email: 'Required.', name: 'A.' })
+        it('removes all errors, and can be used again', () => {
+            const errors = new ApiFieldErrors().addErrors({ email: 'Required.', name: 'A.' })
 
             expect(errors.clear().hasErrors()).toBe(false)
             expect(errors.hasErrors('email')).toBe(false)
@@ -170,8 +170,8 @@ describe('FieldErrorCollection', () => {
     })
 
     describe('toJSON', () => {
-        it('returns a copy, so changing it does not change the collection', () => {
-            const errors = new FieldErrorCollection().addError('email', 'Required.')
+        it('returns a copy, so changing it does not change the errors', () => {
+            const errors = new ApiFieldErrors().addError('email', 'Required.')
 
             const copy = errors.toJSON()
             copy.email.push('Changed.')
@@ -180,15 +180,15 @@ describe('FieldErrorCollection', () => {
             expect(errors.toJSON()).toEqual({ email: ['Required.'] })
         })
 
-        it('is what JSON.stringify sends, so a collection never becomes an empty object', () => {
-            const errors = new FieldErrorCollection().addError('email', 'Required.')
+        it('is what JSON.stringify sends, so the errors never become an empty object', () => {
+            const errors = new ApiFieldErrors().addError('email', 'Required.')
 
             expect(JSON.stringify({ errors })).toBe('{"errors":{"email":["Required."]}}')
         })
     })
 
     describe('with the error classes', () => {
-        const errors = new FieldErrorCollection()
+        const errors = new ApiFieldErrors()
             .addError('email', 'Email is required.')
             .addError('email', 'Email is too short.')
         const plain = { email: ['Email is required.', 'Email is too short.'] }
@@ -224,7 +224,7 @@ describe('FieldErrorCollection', () => {
         })
 
         it('gives the error its own copy', () => {
-            const reused = new FieldErrorCollection().addError('email', 'Required.')
+            const reused = new ApiFieldErrors().addError('email', 'Required.')
             const first = new ValidationError('Validation failed', { errors: reused })
 
             reused.clear().addError('name', 'Required.')
@@ -235,12 +235,12 @@ describe('FieldErrorCollection', () => {
         })
 
         it('gives an error without field errors when it is empty', () => {
-            const none = new FieldErrorCollection()
+            const none = new ApiFieldErrors()
             expect(new ValidationError('x', { errors: none }).errors).toBeUndefined()
         })
 
         it('collects the field errors of errors that were caught', () => {
-            const found = new FieldErrorCollection()
+            const found = new ApiFieldErrors()
             for (const error of [
                 new InvalidValueError('Email is taken.', { key: 'email' }),
                 new ValidationError('x', {

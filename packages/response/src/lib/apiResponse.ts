@@ -1,6 +1,6 @@
 import { STATUS_CODES } from 'node:http'
 import type { Response as ExResponse } from 'express'
-import { FieldErrorCollection } from '@qnx/errors'
+import { ApiFieldErrors } from '@qnx/errors'
 import type { ApiResponseErrors, FieldErrors } from '@qnx/errors'
 
 /** On the prototype of every `ApiResponse`, from any copy of this package. */
@@ -126,16 +126,16 @@ export class ApiResponse<T = unknown> {
     }
 
     /**
-     * Sets field errors for the response: one message or a list per field, or a
-     * `FieldErrorCollection`. Without a message, the first field error is the message; without a
-     * status code, the status is 400.
+     * Sets field errors for the response: one message or a list per field, or `ApiFieldErrors`.
+     * Without a message, the first field error is the message; without a status code, the status
+     * is 400.
      *
      * @param errors - The field errors, such as `{ email: 'Email is required.' }`.
      * @returns The current ApiResponse instance.
      * @throws TypeError when a field isn't a message or a list of messages.
      */
-    setErrors(errors: FieldErrors | FieldErrorCollection) {
-        const collected = new FieldErrorCollection().addErrors(errors)
+    setErrors(errors: FieldErrors | ApiFieldErrors) {
+        const collected = new ApiFieldErrors().addErrors(errors)
         this.errors = collected.hasErrors() ? collected.toJSON() : undefined
         return this
     }

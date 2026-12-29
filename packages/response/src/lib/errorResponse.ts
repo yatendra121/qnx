@@ -1,5 +1,5 @@
 import { STATUS_CODES } from 'node:http'
-import { ApiError, FieldErrorCollection, ValidationError } from '@qnx/errors'
+import { ApiError, ApiFieldErrors, ValidationError } from '@qnx/errors'
 import type { Request as ExRequest, Response as ExResponse } from 'express'
 import { ApiResponse } from './apiResponse'
 import { fieldKey } from './fieldKey'
@@ -69,7 +69,7 @@ interface ErrorReply {
     status: number
     /** Without one, `ApiResponse` sends the first field error. */
     message?: string
-    errors?: FieldErrorCollection
+    errors?: ApiFieldErrors
     code?: string
     /** Headers an http-error asks for, such as `WWW-Authenticate` for a 401. */
     headers?: object
@@ -146,7 +146,7 @@ function describeError(error: unknown, req: ExRequest | undefined): ErrorReply {
         const mapped = mapError(error, req)
         if (mapped) return describeApiError(mapped)
         if (isZodError(error)) {
-            const errors = new FieldErrorCollection()
+            const errors = new ApiFieldErrors()
             for (const issue of error.issues) {
                 errors.addError(fieldKey(issue.path), issue.message)
             }
@@ -176,7 +176,7 @@ function describeApiError(error: ApiError): ErrorReply {
     const { status, code } = error
     // Checked again, because `Object.assign(error, upstreamBody)` can overwrite read-only fields. If
     // this throws, describeError sends a 500.
-    const errors = new FieldErrorCollection().addErrors(error.errors || {})
+    const errors = new ApiFieldErrors().addErrors(error.errors || {})
     const hasFieldMessage = error instanceof ValidationError && errors.hasErrors()
     return {
         status: isErrorStatus(status) ? status : 500,

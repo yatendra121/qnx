@@ -14,7 +14,7 @@
 - [Usage](#-usage)
   - [InvalidValueError](#invalidvalueerror)
   - [ValidationError](#validationerror)
-  - [FieldErrorCollection](#fielderrorcollection)
+  - [ApiFieldErrors](#apifielderrors)
   - [BadRequestError](#badrequesterror)
   - [UnauthenticatedUserError](#unauthenticatedusererror)
   - [ForbiddenError, NotFoundError, ConflictError, TooManyRequestsError](#forbiddenerror-notfounderror-conflicterror-toomanyrequestserror)
@@ -36,7 +36,7 @@
 | ------- | ----------- |
 | 🎯 **Typed errors** | Each scenario has its own class — no guessing what went wrong |
 | 📦 **Consistent API** | Every constructor takes `(message, options)`, and every error has `status`, `errors` and `code` |
-| 📝 **Collects field errors** | [`FieldErrorCollection`](#fielderrorcollection) gathers the errors of several checks, so the client gets them all at once |
+| 📝 **Collects field errors** | [`ApiFieldErrors`](#apifielderrors) gathers the errors of several checks, so the client gets them all at once |
 | 🔗 **Keeps the cause** | Pass the original error as `cause` for your logs; it is never sent to clients |
 | 🔗 **Works with `@qnx/response`** | [Optional](#using-with-qnxresponse): it turns these errors into HTTP responses for you |
 
@@ -119,7 +119,7 @@ error.errors // { currentPassword: ['Current password is incorrect.'] }
 
 ### `ValidationError`
 
-Use when multiple fields fail validation. Pass the field errors as `errors`. To collect them one check at a time, use a [`FieldErrorCollection`](#fielderrorcollection). In the response, `message` is the first field error; the error's own message is sent only when `errors` is empty.
+Use when multiple fields fail validation. Pass the field errors as `errors`. To collect them one check at a time, use [`ApiFieldErrors`](#apifielderrors). In the response, `message` is the first field error; the error's own message is sent only when `errors` is empty.
 
 ```ts
 import { ValidationError } from '@qnx/errors'
@@ -139,14 +139,14 @@ Each field needs one message or a list of messages. TypeScript reports any other
 
 ---
 
-### `FieldErrorCollection`
+### `ApiFieldErrors`
 
 Collects field errors one check at a time, so the client gets all of them in one response. Pass it as `errors` to any error class:
 
 ```ts
-import { FieldErrorCollection, ValidationError } from '@qnx/errors'
+import { ApiFieldErrors, ValidationError } from '@qnx/errors'
 
-const errors = new FieldErrorCollection()
+const errors = new ApiFieldErrors()
 if (!email) errors.addError('email', 'Email is required.')
 if (password.length < 8) errors.addError('password', 'Use at least 8 characters.')
 if (!/\d/.test(password)) errors.addError('password', 'Include a number.')
@@ -162,14 +162,14 @@ if (errors.hasErrors()) throw new ValidationError('Validation failed', { errors 
 | Method | Description |
 | ------ | ----------- |
 | `addError(field, message)` | Adds a message to a field. One the field already has isn't added again |
-| `addErrors(errors)` | Adds the errors of several fields, such as `{ email: 'Required.', name: ['Too short.'] }`, or of another collection |
+| `addErrors(errors)` | Adds the errors of several fields, such as `{ email: 'Required.', name: ['Too short.'] }`, or of another `ApiFieldErrors` |
 | `hasErrors(field?)` | Whether there are errors, or errors for one field |
 | `clear()` | Removes all errors |
 | `toJSON()` | The errors as a plain object, such as `{ email: ['Email is required.'] }`. `JSON.stringify` and `res.json` use it too |
 
-`addError`, `addErrors` and `clear` return the collection, so you can chain them. Any field name works, also one that comes from the request.
+`addError`, `addErrors` and `clear` return the same object, so you can chain them. Any field name works, also one that comes from the request.
 
-The collection holds only the messages of each field. The status, `code` and `cause` belong to the error you throw, and the error keeps its own copy of the messages, so clearing the collection later doesn't change it.
+`ApiFieldErrors` holds only the messages of each field. The status, `code` and `cause` belong to the error you throw, and the error keeps its own copy of the messages, so calling `clear()` later doesn't change it.
 
 When you know the errors at once, a plain object is simpler: `{ errors: { email: 'Email is taken.' } }`.
 
@@ -472,7 +472,7 @@ type ApiResponseErrors = Record<string, string[]>
 
 // The options every error class shares. ApiError also takes `status`.
 interface ApiErrorOptions {
-  errors?: FieldErrors | FieldErrorCollection
+  errors?: FieldErrors | ApiFieldErrors
   code?: string // sent as `errorCode`
   cause?: unknown // kept for logs, never sent
 }
@@ -508,7 +508,7 @@ if (err instanceof ApiError) err.status      // type number
 | `super(message, 404)` in your own classes | `super(message, { status: 404 })` |
 | `error.getCode()`, `error.errorCode` | `error.status` |
 | `error.getErrorResponse()?.errors`, `error.errorResponse` | `error.errors` |
-| `ApiResponseErrorsValue.getInstance()` | `new FieldErrorCollection()`, with the same `addError(key, message)` and `hasErrors()`. See [FieldErrorCollection](#fielderrorcollection) |
+| `ApiResponseErrorsValue.getInstance()` | `new ApiFieldErrors()`, with the same `addError(key, message)` and `hasErrors()`. See [ApiFieldErrors](#apifielderrors) |
 | `.setError(key, message)` on it, which replaced every error | `.clear().addError(key, message)` |
 | `.getErrors()` and `{ errRes: errors.getErrorResponse() }` | `.toJSON()` and `{ errors }` |
 | `setErrorCodes({ VALIDATION_ERROR_CODE: 422 })` | Removed: statuses are fixed. For a 422, extend `ApiError`: `super(message, { status: 422, errors })`. Requests that fail an `apiHandler` schema always get a 400 |

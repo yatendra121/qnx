@@ -132,7 +132,7 @@ return initializeApiResponse()
     },
     'validation-error': {
         description: 'Throw a multi-field validation error from inside apiHandler. Status 400. Body: { message: firstMsg, error: firstMsg, errorCode: "validation_failed", errors: { field: [msg] } }. Throw ValidationError from anywhere in the call stack, not just route handlers. Its own message is only sent when there are no field errors. Each field takes one message or a list.',
-        code: `import { FieldErrorCollection, ValidationError } from '@qnx/errors'
+        code: `import { ApiFieldErrors, ValidationError } from '@qnx/errors'
 
 throw new ValidationError('Validation failed', {
     errors: { email: 'Email is required.', name: ['Too short.', 'Needs a capital letter.'] }
@@ -141,7 +141,7 @@ throw new ValidationError('Validation failed', {
 //         errors: { email: ['Email is required.'], name: ['Too short.', 'Needs a capital letter.'] } }
 
 // Collecting errors from your own checks
-const errors = new FieldErrorCollection()
+const errors = new ApiFieldErrors()
 if (!input.email) errors.addError('email', 'Email is required.')
 if (errors.hasErrors()) throw new ValidationError('Validation failed', { errors })
 
@@ -347,7 +347,7 @@ router.delete('/:id', apiHandler({ params: idParams }, remove))`
 
 **Types:** \`RequestSchemas\` (\`{ body?, query?, params? }\`), \`ValidatedRequest<Schemas, Req>\` (the typed request), \`StandardSchemaV1\` (what a schema must implement), \`AsyncHandler\`, \`ExecuteFun\`, \`ResponseOptions\`, \`ServerErrorHandler\`, \`ErrorMapper\`, \`ApiSuccessBody\`, \`ApiErrorBody\`, \`ApiResponseBody\` (for typing clients and tests), \`AdditionalFields\`.
 
-**Removed in 1.0:** \`resourceRoute\`, \`invalidApiResponse\`, \`invalidValueApiResponse\`, \`throwInvalidValueApiResponse\`, \`unauthenticateApiResponse\`, \`serverErrorApiResponse\`, \`setCallback\`, \`errorFormatter\`, \`ApiResponseErrorsValue\` (now \`FieldErrorCollection\` in \`@qnx/errors\`), \`.response(res)\` (now \`.send(res)\`), \`.setError()\`, \`.setServerError()\`, and \`createHandler\`, which only the betas had (see handler-context).
+**Removed in 1.0:** \`resourceRoute\`, \`invalidApiResponse\`, \`invalidValueApiResponse\`, \`throwInvalidValueApiResponse\`, \`unauthenticateApiResponse\`, \`serverErrorApiResponse\`, \`setCallback\`, \`errorFormatter\`, \`ApiResponseErrorsValue\` (now \`ApiFieldErrors\` in \`@qnx/errors\`), \`.response(res)\` (now \`.send(res)\`), \`.setError()\`, \`.setServerError()\`, and \`createHandler\`, which only the betas had (see handler-context).
 
 **\`ApiResponse\` methods** (each returns the instance, except \`send\`)
 
@@ -356,7 +356,7 @@ router.delete('/:id', apiHandler({ params: idParams }, remove))`
 | \`setData(data)\` | \`data\` |
 | \`setMessage(message)\` | \`message\` |
 | \`setStatusCode(code)\` | The HTTP status, 200-599. Without it, the status set with \`res.status()\`, or 400 with field errors, or 200. Throws a \`RangeError\` for any other value |
-| \`setErrors(errors)\` | \`errors\`, one message or a list per field, or a \`FieldErrorCollection\`. Without a message, the first field error is the message |
+| \`setErrors(errors)\` | \`errors\`, one message or a list per field, or \`ApiFieldErrors\`. Without a message, the first field error is the message |
 | \`setErrorCode(code)\` | \`errorCode\`, sent only from status 400. Without one, a 400 with field errors gets \`validation_failed\`, and other error responses a code from the status |
 | \`setAdditional(fields)\` | Extra top-level fields; each call adds to the last. Throws a \`TypeError\` for \`data\`, \`message\`, \`error\`, \`errors\` or \`errorCode\` |
 | \`send(res)\` | Sends it. Does nothing if a response was already sent. You don't need it when returning from \`apiHandler\` |`,

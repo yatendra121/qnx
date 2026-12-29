@@ -4,7 +4,7 @@ import {
   ApiError,
   BadRequestError,
   ConflictError,
-  FieldErrorCollection,
+  ApiFieldErrors,
   ForbiddenError,
   InvalidValueError,
   NotFoundError,
@@ -42,13 +42,13 @@ expectTypeOf<{ errors: FieldErrors; code: string }>().toExtend<ApiErrorOptions>(
 expectTypeOf(error).toExtend<Error>()
 
 // Collecting field errors. A list per field from a validator can be added as it is.
-const errors = new FieldErrorCollection().addError('email', 'Required.')
+const errors = new ApiFieldErrors().addError('email', 'Required.')
 declare const found: { email?: string[]; name?: string[] }
-errors.addErrors(found).addErrors({ name: 'Required.' }).addErrors(new FieldErrorCollection())
+errors.addErrors(found).addErrors({ name: 'Required.' }).addErrors(new ApiFieldErrors())
 expectTypeOf(errors.toJSON()).toEqualTypeOf<ApiResponseErrors>()
 if (errors.hasErrors() || errors.hasErrors('email')) new ValidationError('x', { errors })
 new ConflictError('x', { errors: errors.clear() })
-expectTypeOf<{ errors: FieldErrorCollection }>().toExtend<ApiErrorOptions>()
+expectTypeOf<{ errors: ApiFieldErrors }>().toExtend<ApiErrorOptions>()
 
 // Narrowing a caught value.
 declare const caught: unknown

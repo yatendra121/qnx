@@ -5,7 +5,7 @@ import {
     ApiError,
     BadRequestError,
     ConflictError,
-    FieldErrorCollection,
+    ApiFieldErrors,
     ForbiddenError,
     InvalidValueError,
     NotFoundError,
@@ -52,10 +52,10 @@ const cases: Array<{
         }
     },
     {
-        name: 'ValidationError with a FieldErrorCollection',
+        name: 'ValidationError with ApiFieldErrors',
         create: () =>
             new ValidationError('Validation failed', {
-                errors: new FieldErrorCollection()
+                errors: new ApiFieldErrors()
                     .addError('email', 'Email is required.')
                     .addErrors({ age: ['Too low.', 'Not a number.', 'Too low.'] })
             }),
@@ -68,10 +68,10 @@ const cases: Array<{
         }
     },
     {
-        name: 'ConflictError with a FieldErrorCollection and a code',
+        name: 'ConflictError with ApiFieldErrors and a code',
         create: () =>
             new ConflictError('Already registered.', {
-                errors: new FieldErrorCollection().addError('email', 'Email is taken.'),
+                errors: new ApiFieldErrors().addError('email', 'Email is taken.'),
                 code: 'email_taken'
             }),
         status: 409,
@@ -224,7 +224,7 @@ describe('every @qnx/errors class', () => {
     it.each([
         ['an empty object', {}],
         ['only empty lists', { email: [] }],
-        ['an empty collection', new FieldErrorCollection()]
+        ['empty ApiFieldErrors', new ApiFieldErrors()]
     ])('sends a ValidationError with %s with its own message and no errors', async (_, errors) => {
         const response = await request(
             appThrowing(() => new ValidationError('Nothing to save.', { errors }))

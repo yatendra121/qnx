@@ -6,7 +6,7 @@ import { z } from 'zod'
 import {
   ApiError,
   ConflictError,
-  FieldErrorCollection,
+  ApiFieldErrors,
   NotFoundError,
   UnauthenticatedUserError
 } from '@qnx/errors'
@@ -164,8 +164,8 @@ const conflict = new ConflictError('Taken.', { errors: { email: 'Taken.' }, caus
 expectTypeOf(conflict.status).toEqualTypeOf<409>()
 expectTypeOf(conflict.toJSON()).toEqualTypeOf<ApiErrorJSON>()
 expectTypeOf<{ email: string }>().toExtend<FieldErrors>()
-// Both packages' declarations mean the same FieldErrorCollection class.
-const collected = new FieldErrorCollection().addError('email', 'Taken.')
+// Both packages' declarations mean the same ApiFieldErrors class.
+const collected = new ApiFieldErrors().addError('email', 'Taken.')
 initializeApiResponse()
   .setErrors(collected)
   .setErrors({ email: 'Taken.', name: ['Too short.'] })

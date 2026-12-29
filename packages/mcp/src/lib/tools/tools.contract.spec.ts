@@ -905,13 +905,13 @@ describe('@qnx/response docs state real behaviour (B5, B8, B16)', () => {
         expect('ApiResponseErrorsValue' in qnxErrors).toBe(false)
         const text = (await callTool('get-error-class-docs', { errorClass: 'ApiResponseErrorsValue' })).text
         expect(text).toContain('removed in 1.0')
-        expect(text).toContain('new FieldErrorCollection()')
+        expect(text).toContain('new ApiFieldErrors()')
     })
 
-    it('documents every method of FieldErrorCollection', async () => {
-        const text = (await callTool('get-error-class-docs', { errorClass: 'FieldErrorCollection' })).text
+    it('documents every method of ApiFieldErrors', async () => {
+        const text = (await callTool('get-error-class-docs', { errorClass: 'ApiFieldErrors' })).text
         const documented = [...text.matchAll(/^\| `(\w+)\(/gm)].map(([, name]) => name)
-        const methods = Object.getOwnPropertyNames(qnxErrors.FieldErrorCollection.prototype)
+        const methods = Object.getOwnPropertyNames(qnxErrors.ApiFieldErrors.prototype)
         expect(documented.sort()).toEqual(methods.filter((name) => name !== 'constructor').sort())
     })
 

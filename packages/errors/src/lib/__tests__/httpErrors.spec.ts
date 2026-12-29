@@ -54,7 +54,7 @@ describe('field errors', () => {
         expect(error.errors).toEqual({ email: ['Required.'] })
     })
 
-    // Every structure is covered in fieldErrorCollection.spec.ts.
+    // Every structure is covered in apiFieldErrors.spec.ts.
     it('throw a TypeError for another structure', () => {
         const errors = { address: { city: 'Required.' } } as unknown as FieldErrors
         const message = 'Each error of "address" must be a string.'

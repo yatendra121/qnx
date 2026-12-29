@@ -1,6 +1,6 @@
 import { ApiError, registerBuiltIn } from './apiError'
 import type { ApiErrorOptions } from './apiError'
-import type { FieldErrorCollection, FieldErrors } from './fieldErrorCollection'
+import type { ApiFieldErrors, FieldErrors } from './apiFieldErrors'
 
 /**
  * The request is invalid in a way that isn't about one field, such as an unreadable body.
@@ -39,7 +39,7 @@ export class ValidationError extends ApiError {
      */
     constructor(
         message: string,
-        options: ApiErrorOptions & { errors: FieldErrors | FieldErrorCollection }
+        options: ApiErrorOptions & { errors: FieldErrors | ApiFieldErrors }
     ) {
         // JavaScript callers get no compile error for a missing options object.
         if (typeof options !== 'object' || options === null) {

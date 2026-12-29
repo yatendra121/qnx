@@ -5,7 +5,7 @@
 
 import {
     ApiError,
-    FieldErrorCollection,
+    ApiFieldErrors,
     InvalidValueError,
     UnauthenticatedUserError,
     ValidationError
@@ -97,7 +97,7 @@ app.get(
 app.get(
     '/validation-error',
     apiHandler(() => {
-        const errors = new FieldErrorCollection()
+        const errors = new ApiFieldErrors()
             .addError('foo', 'Foo is required.')
             .addError('bar', 'Bar is required.')
 

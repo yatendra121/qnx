@@ -158,7 +158,7 @@ export const reviewRules: Rule[] = [
                         problem: `${match[1]} was removed in @qnx/errors 1.0.0.`,
                         fix:
                             match[1] === 'ApiResponseErrorsValue'
-                                ? 'Use new FieldErrorCollection(), which has the same addError and hasErrors, and pass it to the error: { errors }.'
+                                ? 'Use new ApiFieldErrors(), which has the same addError and hasErrors, and pass it to the error: { errors }.'
                                 : 'Status codes are fixed per class. For another status, throw ApiError with { status } or a subclass of it.',
                         docs:
                             match[1] === 'ApiResponseErrorsValue'

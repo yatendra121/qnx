@@ -17,9 +17,7 @@ app.get(
   response.asyncValidatorHandler(async (req) => req.params)
 )
 app.use(response.apiErrorHandler)
-response
-  .initializeApiResponse()
-  .setErrors(new errors.FieldErrorCollection().addError('email', 'Taken.'))
+response.initializeApiResponse().setErrors(new errors.ApiFieldErrors().addError('email', 'Taken.'))
 expectTypeOf(new errors.TooManyRequestsError().status).toEqualTypeOf<429>()
 expectTypeOf(response.initializeApiResponse<string>().setData('x')).toEqualTypeOf<
   response.ApiResponse<string>

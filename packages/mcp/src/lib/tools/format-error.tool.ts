@@ -1,5 +1,5 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { ApiError, FieldErrorCollection,
+import { ApiError, ApiFieldErrors,
     ValidationError, InvalidValueError, UnauthenticatedUserError, ServerError } from '@qnx/errors'
 import { errorApiResponse } from '@qnx/response'
 import { z } from 'zod'
@@ -49,7 +49,7 @@ export function registerFormatErrorTool(server: McpServer) {
         },
         async ({ errorClass, message, statusCode, fields }) => {
             const notes: string[] = []
-            const errors = new FieldErrorCollection()
+            const errors = new ApiFieldErrors()
             for (const entry of fields ?? []) errors.addError(entry.field, entry.message)
             let error: ApiError
 

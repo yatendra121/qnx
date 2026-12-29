@@ -1,7 +1,7 @@
 import express from 'express'
 import request from 'supertest'
 import { describe, expect, it } from 'vitest'
-import { FieldErrorCollection } from '@qnx/errors'
+import { ApiFieldErrors } from '@qnx/errors'
 import { ApiResponse, initializeApiResponse } from '@qnx/response'
 
 /** The response a client receives when an Express route sends the builder. */
@@ -168,8 +168,8 @@ describe('ApiResponse', () => {
         })
     })
 
-    it('takes a FieldErrorCollection in setErrors, as it is at that moment', async () => {
-        const errors = new FieldErrorCollection().addError('email', 'Email is taken.')
+    it('takes ApiFieldErrors in setErrors, as it is at that moment', async () => {
+        const errors = new ApiFieldErrors().addError('email', 'Email is taken.')
         const response = ApiResponse.getInstance().setErrors(errors)
         errors.addError('name', 'Added later.')
 
@@ -184,10 +184,10 @@ describe('ApiResponse', () => {
         })
     })
 
-    it('sends no field errors after setErrors with an empty collection', async () => {
+    it('sends no field errors after setErrors with empty ApiFieldErrors', async () => {
         const response = ApiResponse.getInstance()
             .setErrors({ email: 'Email is taken.' })
-            .setErrors(new FieldErrorCollection())
+            .setErrors(new ApiFieldErrors())
             .setMessage('Saved.')
 
         const { status, body } = await send(response)
