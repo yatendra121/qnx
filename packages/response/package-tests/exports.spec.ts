@@ -129,6 +129,23 @@ describe('an app that loads @qnx/errors twice (ESM and CJS)', () => {
             errors: { email: ['Email is invalid.'] }
         })
     })
+
+    it("takes the other copy's FieldErrorCollection in setErrors", async () => {
+        const [[, loadEsm], [, loadCjs]] = formats
+        const { response } = await loadEsm()
+        const { errors: cjsErrors } = await loadCjs()
+        const errors = new cjsErrors.FieldErrorCollection().addError('email', 'Email is invalid.')
+        const app = express()
+        app.get(
+            '/',
+            response.apiHandler(async () => response.initializeApiResponse().setErrors(errors))
+        )
+
+        const res = await request(app).get('/')
+
+        expect(res.status).toBe(400)
+        expect(res.body.errors).toEqual({ email: ['Email is invalid.'] })
+    })
 })
 
 describe('an app that loads @qnx/response twice (ESM and CJS)', () => {

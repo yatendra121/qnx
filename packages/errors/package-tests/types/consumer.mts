@@ -4,6 +4,7 @@ import {
   ApiError,
   BadRequestError,
   ConflictError,
+  FieldErrorCollection,
   ForbiddenError,
   InvalidValueError,
   NotFoundError,
@@ -40,6 +41,15 @@ expectTypeOf(error.toJSON()).toEqualTypeOf<ApiErrorJSON>()
 expectTypeOf<{ errors: FieldErrors; code: string }>().toExtend<ApiErrorOptions>()
 expectTypeOf(error).toExtend<Error>()
 
+// Collecting field errors. A list per field from a validator can be added as it is.
+const errors = new FieldErrorCollection().addError('email', 'Required.')
+declare const found: { email?: string[]; name?: string[] }
+errors.addErrors(found).addErrors({ name: 'Required.' }).addErrors(new FieldErrorCollection())
+expectTypeOf(errors.toJSON()).toEqualTypeOf<ApiResponseErrors>()
+if (errors.hasErrors() || errors.hasErrors('email')) new ValidationError('x', { errors })
+new ConflictError('x', { errors: errors.clear() })
+expectTypeOf<{ errors: FieldErrorCollection }>().toExtend<ApiErrorOptions>()
+
 // Narrowing a caught value.
 declare const caught: unknown
 if (caught instanceof ApiError) expectTypeOf(caught.status).toEqualTypeOf<number>()
@@ -56,6 +66,8 @@ new InvalidValueError('x', { errors: {} })
 new NotFoundError('x', { status: 410 })
 // @ts-expect-error field errors are strings
 new ConflictError('x', { errors: { email: 1 } })
+// @ts-expect-error addError takes one message; addErrors takes lists
+errors.addError('email', ['Required.'])
 
 // A consumer's own subclass.
 class PaymentRequiredError extends ApiError {

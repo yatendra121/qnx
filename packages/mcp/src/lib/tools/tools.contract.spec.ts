@@ -178,6 +178,21 @@ describe('build-api-error matches the real classes (B9, B12)', () => {
         expect(output.notes.join()).toContain('is sent')
     })
 
+    it('says that a ServerError is passed to onServerError, and it is', async () => {
+        const output = (await callTool('build-api-error', { errorClass: 'ServerError', message: 'Down.' })).json()
+        expect(output.notes.join()).toContain('passed to onServerError')
+
+        const reported: string[] = []
+        qnxResponse.setResponseOptions({ onServerError: ({ name }) => reported.push(name) })
+        const app = await serve((server) => {
+            server.get('/', apiHandler(async () => { throw new ServerError('Down.') }))
+        })
+        await app.request('GET', '/')
+        await app.close()
+        qnxResponse.setResponseOptions({ onServerError: null })
+        expect(reported).toEqual(['ServerError'])
+    })
+
     it('supports ApiError with a status code', async () => {
         const output = (await callTool('build-api-error', { errorClass: 'ApiError', message: 'Conflict', statusCode: 409 })).json()
         expect(output.httpResponse).toEqual({ statusCode: 409, body: { message: 'Conflict', error: 'Conflict', errorCode: 'conflict' } })
@@ -890,7 +905,14 @@ describe('@qnx/response docs state real behaviour (B5, B8, B16)', () => {
         expect('ApiResponseErrorsValue' in qnxErrors).toBe(false)
         const text = (await callTool('get-error-class-docs', { errorClass: 'ApiResponseErrorsValue' })).text
         expect(text).toContain('removed in 1.0')
-        expect(text).toContain('Record<string, string[]>')
+        expect(text).toContain('new FieldErrorCollection()')
+    })
+
+    it('documents every method of FieldErrorCollection', async () => {
+        const text = (await callTool('get-error-class-docs', { errorClass: 'FieldErrorCollection' })).text
+        const documented = [...text.matchAll(/^\| `(\w+)\(/gm)].map(([, name]) => name)
+        const methods = Object.getOwnPropertyNames(qnxErrors.FieldErrorCollection.prototype)
+        expect(documented.sort()).toEqual(methods.filter((name) => name !== 'constructor').sort())
     })
 
     it('imports what its auth example uses', async () => {
@@ -977,7 +999,9 @@ describe('diagnose-error recognises what the libraries really throw', () => {
         ['alg-not-supported', 'JOSENotSupported [ERR_JOSE_NOT_SUPPORTED]: alg none is not supported either by JOSE or your javascript runtime'],
         ['peer-dependency-missing', `Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'uuid' imported from /app/node_modules/@qnx/crypto/dist/crypto.mjs`],
         ['zod-peer-conflict', 'npm error code ERESOLVE\nnpm error Could not resolve dependency:\nnpm error peer zod@"4.x" from @qnx/response@0.8.15'],
-        ['qnx-errors-too-old', `SyntaxError: The requested module '@qnx/errors' does not provide an export named 'ApiError'`],
+        // @qnx/response 0.8 with @qnx/errors 1.0, and the other way round.
+        ['qnx-errors-version-mismatch', `SyntaxError: The requested module '@qnx/errors' does not provide an export named 'errorCodes'`],
+        ['qnx-errors-version-mismatch', `SyntaxError: The requested module '@qnx/errors' does not provide an export named 'NotFoundError'`],
         ['handler-returned-nothing', '<pre>Cannot DELETE /items/1</pre>'],
         ['request-body-empty', '{"errors":{"":["Invalid input: expected object, received undefined"]},"error":"Invalid input: expected object, received undefined"}'],
         ['server-error-in-response', '{"serverError":{"name":"Error","message":"x","stack":"Error: x"}}'],

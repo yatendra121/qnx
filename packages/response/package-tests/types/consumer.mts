@@ -3,7 +3,13 @@ import express from 'express'
 import type { Request, RequestHandler, Response } from 'express'
 import { expectTypeOf } from 'vitest'
 import { z } from 'zod'
-import { ApiError, ConflictError, NotFoundError, UnauthenticatedUserError } from '@qnx/errors'
+import {
+  ApiError,
+  ConflictError,
+  FieldErrorCollection,
+  NotFoundError,
+  UnauthenticatedUserError
+} from '@qnx/errors'
 import type { ApiErrorJSON, FieldErrors } from '@qnx/errors'
 import {
   ApiResponse,
@@ -158,6 +164,14 @@ const conflict = new ConflictError('Taken.', { errors: { email: 'Taken.' }, caus
 expectTypeOf(conflict.status).toEqualTypeOf<409>()
 expectTypeOf(conflict.toJSON()).toEqualTypeOf<ApiErrorJSON>()
 expectTypeOf<{ email: string }>().toExtend<FieldErrors>()
+// Both packages' declarations mean the same FieldErrorCollection class.
+const collected = new FieldErrorCollection().addError('email', 'Taken.')
+initializeApiResponse()
+  .setErrors(collected)
+  .setErrors({ email: 'Taken.', name: ['Too short.'] })
+new ConflictError('Taken.', { errors: collected })
+// @ts-expect-error field errors are strings
+initializeApiResponse().setErrors({ email: { message: 'Taken.' } })
 // Undefined means not given, also with exactOptionalPropertyTypes.
 new ConflictError(undefined, { code: process.env.CODE, errors: undefined, cause: undefined })
 // @ts-expect-error ApiError needs a status

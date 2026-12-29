@@ -1,10 +1,9 @@
 import { STATUS_CODES } from 'node:http'
-import { ApiError, ValidationError } from '@qnx/errors'
-import type { ApiResponseErrors } from '@qnx/errors'
+import { ApiError, FieldErrorCollection, ValidationError } from '@qnx/errors'
 import type { Request as ExRequest, Response as ExResponse } from 'express'
 import { ApiResponse } from './apiResponse'
-import { fieldKey, firstError, groupFieldErrors } from './fieldErrors'
-import type { PathSegment } from './fieldErrors'
+import { fieldKey } from './fieldKey'
+import type { PathSegment } from './fieldKey'
 import { responseOptions } from './options'
 
 /**
@@ -24,8 +23,8 @@ import { responseOptions } from './options'
  *
  * Every 5xx, including a thrown `ServerError`, is passed to `onServerError` (or `console.error`
  * without it). Every error response has `message`, `error` and `errorCode`, plus `errors`
- * when present. An error without a code gets one from its status text, such as
- * `'payload_too_large'` for 413.
+ * when present. An error without a code gets one from its status: the code of the `@qnx/errors`
+ * class for it, or one from its status text, such as `'payload_too_large'` for 413.
  *
  * Headers that describe the content the handler meant to send (`Content-Type`,
  * `Content-Disposition`, `ETag` and the like) are removed, and `Cache-Control` becomes `no-store`;
@@ -68,8 +67,9 @@ export function errorApiResponse(response: ExResponse, error: unknown): ExRespon
 /** What an error response contains. */
 interface ErrorReply {
     status: number
+    /** Without one, `ApiResponse` sends the first field error. */
     message?: string
-    errors?: ApiResponseErrors
+    errors?: FieldErrorCollection
     code?: string
     /** Headers an http-error asks for, such as `WWW-Authenticate` for a 401. */
     headers?: object
@@ -146,9 +146,10 @@ function describeError(error: unknown, req: ExRequest | undefined): ErrorReply {
         const mapped = mapError(error, req)
         if (mapped) return describeApiError(mapped)
         if (isZodError(error)) {
-            const errors = groupFieldErrors(
-                error.issues.map((issue) => [fieldKey(issue.path), issue.message])
-            )
+            const errors = new FieldErrorCollection()
+            for (const issue of error.issues) {
+                errors.addError(fieldKey(issue.path), issue.message)
+            }
             return describeApiError(new ValidationError('Validation failed.', { errors }))
         }
         if (isHttpError(error)) {
@@ -161,26 +162,25 @@ function describeError(error: unknown, req: ExRequest | undefined): ErrorReply {
             }
         }
     } catch {
-        // A thrown value that can't be read, such as one whose `name` getter throws, is a 500 too.
+        // A thrown value that can't be read, such as one whose `name` getter throws, or whose
+        // field errors were overwritten with something else, is a 500 too.
     }
-    return {
-        status: 500,
-        code: 'server_error',
-        message: responseOptions.serverErrorMessage
-    }
+    return { status: 500, message: responseOptions.serverErrorMessage }
 }
 
 /**
- * A validation error's `message` is its first field error, because the thrown message is often
- * a placeholder such as "Validation failed".
+ * A validation error's own message is left out when it has field errors, because it is often a
+ * placeholder such as "Validation failed": the first field error is sent as `message` instead.
  */
 function describeApiError(error: ApiError): ErrorReply {
-    const { status, errors, code } = error
-    const fieldMessage = error instanceof ValidationError && errors ? firstError(errors) : undefined
+    const { status, code } = error
+    // Checked again, because `Object.assign(error, upstreamBody)` can overwrite read-only fields. If
+    // this throws, describeError sends a 500.
+    const errors = new FieldErrorCollection().addErrors(error.errors || {})
+    const hasFieldMessage = error instanceof ValidationError && errors.hasErrors()
     return {
-        // `status` is read-only, but `Object.assign(error, upstreamBody)` can still overwrite it.
         status: isErrorStatus(status) ? status : 500,
-        message: fieldMessage ?? error.message,
+        message: hasFieldMessage ? undefined : error.message,
         errors,
         code
     }

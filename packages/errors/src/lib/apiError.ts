@@ -1,35 +1,18 @@
-import type { ApiResponseErrors, FieldErrors } from './types'
+import { FieldErrorCollection } from './fieldErrorCollection'
+import type { ApiResponseErrors, FieldErrors } from './fieldErrorCollection'
 
 /** Options shared by every error class. `ApiError` also needs a `status`. */
 export interface ApiErrorOptions {
-    /** Field errors, sent as `errors`: `{ email: 'Email is required.' }`, or a list per field. */
-    errors?: FieldErrors | undefined
+    /**
+     * Field errors, sent as `errors`: `{ email: 'Email is required.' }`, a list per field, or a
+     * `FieldErrorCollection`.
+     */
+    errors?: FieldErrors | FieldErrorCollection | undefined
     /** A machine-readable code for clients, sent as `errorCode`, e.g. `'rate_limited'`. */
     code?: string | undefined
     /** The error that caused this one, such as a database error. Kept for logs, never sent. */
     cause?: unknown
 }
-
-/**
- * V8's stack API (Node, Chrome), typed locally because these lib types target browsers, where
- * it may be missing.
- */
-const V8Error: {
-    captureStackTrace?: (
-        targetObject: object,
-        constructorOpt?: abstract new (...args: never[]) => unknown
-    ) => void
-    stackTraceLimit?: number
-} = Error
-
-/**
- * Whether `Error.stackTraceLimit` can be changed: false where it is missing (non-V8) or frozen
- * (e.g. SES lockdown). Checked once, because a plain assignment is about twice as fast as
- * Reflect.set, and would throw if it were frozen.
- */
-const canSetStackLimit =
-    typeof V8Error.captureStackTrace === 'function' &&
-    Object.getOwnPropertyDescriptor(Error, 'stackTraceLimit')?.writable === true
 
 /** What `JSON.stringify(error)` and `res.json(error)` send: the fields a client may see. */
 export interface ApiErrorJSON {
@@ -78,7 +61,7 @@ export class ApiError extends Error {
 
     /** The HTTP status of the response. */
     readonly status: number
-    /** Field errors, sent as `errors`. */
+    /** Field errors, sent as `errors`. Undefined when there are none. */
     readonly errors: ApiResponseErrors | undefined
     /** A machine-readable code, sent as `errorCode`. */
     readonly code: string | undefined
@@ -89,45 +72,28 @@ export class ApiError extends Error {
      * @param message - The message sent to the client.
      * @param options - The HTTP `status`, and optional field `errors`, `code` and `cause`.
      * @throws RangeError when `status` isn't an error status, an integer from 400 to 599.
+     * @throws TypeError when a field in `errors` isn't a message or a list of messages.
      */
     constructor(message: string, options: ApiErrorOptions & { status: number }) {
         assertOptions(options)
-        const { status, errors, code, cause } = options
+        const { status, errors, code } = options
         // Caught here, at the throw site, rather than as a crash when the response is sent.
         if (!Number.isInteger(status) || status < 400 || status > 599) {
             throw new RangeError(
                 `An ApiError status must be an integer from 400 to 599, not ${String(status)}.`
             )
         }
-        // V8 collects a stack trace in Error's constructor and again in captureStackTrace below,
-        // which leaves out the constructor frames. Collecting it once nearly halves the cost of
-        // creating an error. Where the limit can't be changed, Error's own stack is kept.
-        const limit = V8Error.stackTraceLimit
-        const captureStack = canSetStackLimit && typeof limit === 'number'
-        if (captureStack) V8Error.stackTraceLimit = 0
-        try {
-            super(message)
-        } finally {
-            // Restored even if converting the message to a string throws.
-            if (captureStack) V8Error.stackTraceLimit = limit
-        }
+        // Error itself keeps the `cause` from the options, out of JSON, and ignores the rest.
+        super(message, options)
         // A consumer's subclass (`class PaymentRequiredError extends ApiError`) gets its class
         // name without a `this.name = ...` line.
         this.name = builtIns.get(new.target)?.name ?? new.target.name
         this.status = status
-        this.errors = errors && toListPerField(errors)
+        // The error's own copy, as a plain object, whichever form was passed. `||`, because in
+        // JavaScript `errors` can also be the false of `{ errors: invalid && { ... } }`.
+        const collected = new FieldErrorCollection().addErrors(errors || {})
+        this.errors = collected.hasErrors() ? collected.toJSON() : undefined
         this.code = code
-        // Defined like Error's own `cause` option: only when given, and not enumerable, so it is
-        // never serialized into a response.
-        if (cause !== undefined) {
-            Object.defineProperty(this, 'cause', {
-                value: cause,
-                writable: true,
-                configurable: true
-            })
-        }
-        // Omit the constructor frames from the stack so it points at the throw site.
-        if (captureStack) V8Error.captureStackTrace?.(this, new.target)
     }
 
     /**
@@ -142,12 +108,7 @@ export class ApiError extends Error {
     /** For this package's classes, also matches errors from another copy of it; see `registerBuiltIn`. */
     static [Symbol.hasInstance](value: unknown): boolean {
         const builtIn = builtIns.get(this)
-        if (!builtIn) return Function.prototype[Symbol.hasInstance].call(this, value)
-        return (
-            (typeof value === 'object' || typeof value === 'function') &&
-            value !== null &&
-            builtIn.brand in value
-        )
+        return builtIn ? builtIn.brand in Object(value) : super[Symbol.hasInstance](value)
     }
 }
 
@@ -172,23 +133,4 @@ function assertOptions(options: unknown) {
             "The errRes option was removed in 1.0. Pass field errors directly: { errors: { email: ['Email is taken.'] } }."
         )
     }
-}
-
-/**
- * `{ email: 'Required.' }` becomes `{ email: ['Required.'] }`. Field errors that are already
- * lists, the usual case, are kept as they are, without a copy.
- */
-function isListPerField(errors: FieldErrors): errors is ApiResponseErrors {
-    return Object.values(errors).every((value) => typeof value !== 'string')
-}
-
-function toListPerField(errors: FieldErrors): ApiResponseErrors {
-    if (isListPerField(errors)) return errors
-    // fromEntries makes a field named "__proto__" an own property instead of the prototype.
-    return Object.fromEntries(
-        Object.entries(errors).map(([field, value]) => [
-            field,
-            typeof value === 'string' ? [value] : value
-        ])
-    )
 }

@@ -84,6 +84,26 @@ describe('apiHandler with schemas', () => {
         expect(Object.keys(response.body.errors)).toEqual(['tags.1'])
     })
 
+    it('sends a message once when two checks of a field fail with the same one', async () => {
+        const password = z
+            .string()
+            .min(8, 'Too weak.')
+            .regex(/\d/, 'Too weak.')
+            .regex(/[A-Z]/, 'No capital.')
+        const schema = z.object({ password })
+        const expected = { password: ['Too weak.', 'No capital.'] }
+
+        const validated = await request(appWith(apiHandler({ body: schema }, () => 'ok')))
+            .post('/items/1')
+            .send({ password: 'abc' })
+        const thrown = await request(appWith(apiHandler((req) => void schema.parse(req.body))))
+            .post('/items/1')
+            .send({ password: 'abc' })
+
+        expect(validated.body.errors).toEqual(expected)
+        expect(thrown.body).toEqual(validated.body)
+    })
+
     it("keys an error about a whole part by the part's name", async () => {
         const route = apiHandler({ body }, async () => 'ok')
         const response = await request(appWith(route)).post('/items/1')

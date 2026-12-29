@@ -1,7 +1,7 @@
 import { STATUS_CODES } from 'node:http'
 import type { Response as ExResponse } from 'express'
+import { FieldErrorCollection } from '@qnx/errors'
 import type { ApiResponseErrors, FieldErrors } from '@qnx/errors'
-import { firstError } from './fieldErrors'
 
 /** On the prototype of every `ApiResponse`, from any copy of this package. */
 const brand = Symbol.for('@qnx/response.ApiResponse')
@@ -55,7 +55,7 @@ export type ApiResponseBody<T = unknown> = ApiSuccessBody<T> | ApiErrorBody
  *
  * - `data` and `message` when set.
  * - From status 400: `error` (the same text as `message`) and `errorCode`: the one you set, or
- *   `'validation_failed'` for a 400 with field errors, or one from the status text, such as
+ *   `'validation_failed'` for a 400 with field errors, or one from the status, such as
  *   `'too_many_requests'` for 429.
  * - `errors` when set. Without a message, the first field error is the message, and without a
  *   status, set here or on `res`, the status is 400.
@@ -89,6 +89,7 @@ export class ApiResponse<T = unknown> {
 
     private data?: T
     private errorCode?: string
+    /** Set only when there are field errors, so it always has a first message. */
     private errors?: ApiResponseErrors
     private message?: string
 
@@ -114,7 +115,7 @@ export class ApiResponse<T = unknown> {
 
     /**
      * Sets the error code for the response. An error response without one gets
-     * `'validation_failed'` for a 400 with field errors, or a code from its status text.
+     * `'validation_failed'` for a 400 with field errors, or a code from its status.
      *
      * @param errorCode - The error code to be included in the response.
      * @returns The current ApiResponse instance.
@@ -125,14 +126,17 @@ export class ApiResponse<T = unknown> {
     }
 
     /**
-     * Sets field errors for the response: one message or a list per field. Without a message,
-     * the first field error is the message; without a status code, the status is 400.
+     * Sets field errors for the response: one message or a list per field, or a
+     * `FieldErrorCollection`. Without a message, the first field error is the message; without a
+     * status code, the status is 400.
      *
      * @param errors - The field errors, such as `{ email: 'Email is required.' }`.
      * @returns The current ApiResponse instance.
+     * @throws TypeError when a field isn't a message or a list of messages.
      */
-    setErrors(errors: FieldErrors) {
-        this.errors = toListPerField(errors)
+    setErrors(errors: FieldErrors | FieldErrorCollection) {
+        const collected = new FieldErrorCollection().addErrors(errors)
+        this.errors = collected.hasErrors() ? collected.toJSON() : undefined
         return this
     }
 
@@ -194,10 +198,7 @@ export class ApiResponse<T = unknown> {
      */
     send(response: ExResponse): ExResponse {
         if (response.headersSent) return response
-        // An empty object, or only empty lists, such as from validators that found nothing, is no
-        // errors.
-        const hasErrors = Object.values(this.errors ?? {}).some((list) => list?.length !== 0)
-        const errors = hasErrors ? this.errors : undefined
+        const { errors } = this
         let status = this.#statusCode
         if (status === undefined) {
             // Node also sends a status set as text, such as '404', which Express 4 lets through. A
@@ -211,7 +212,7 @@ export class ApiResponse<T = unknown> {
         // message, error, errorCode, errors. Then setAdditional's.
         const body: Record<string, unknown> = {}
         if (this.data !== undefined) body.data = this.data
-        const message = this.message ?? (errors ? firstError(errors) : undefined)
+        const message = this.message ?? (errors && Object.values(errors)[0][0])
         if (message !== undefined) body.message = message
         // Only error responses have an error code, so a client can tell them apart by it. Field
         // errors with a 400 get the code a thrown ValidationError has, so a client handles both
@@ -237,26 +238,18 @@ function assertStatusCode(statusCode: number) {
 
 /**
  * The `errorCode` of an error response that has none, from its status text: 413 is
- * `'payload_too_large'`, 422 is `'unprocessable_entity'`.
+ * `'payload_too_large'`, 422 is `'unprocessable_entity'`. For the statuses that have a class in
+ * `@qnx/errors`, it is the code of that class, so a client gets one code for a 401, however the
+ * error was raised.
  */
 function codeForStatus(status: number): string {
+    // The two classes whose code isn't their status text, "Unauthorized" and "Internal Server Error".
+    if (status === 401) return 'unauthenticated'
+    if (status === 500) return 'server_error'
     return (STATUS_CODES[status] ?? `http ${status}`)
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '_')
         .replace(/^_|_$/g, '')
-}
-
-/**
- * `{ email: 'Required.' }` becomes `{ email: ['Required.'] }`. Field errors that are already
- * lists are kept as they are, without a copy.
- */
-function toListPerField(errors: FieldErrors): ApiResponseErrors {
-    const entries = Object.entries(errors)
-    if (entries.every(([, value]) => typeof value !== 'string')) return errors as ApiResponseErrors
-    // fromEntries makes a field named "__proto__" an own property instead of the prototype.
-    return Object.fromEntries(
-        entries.map(([field, value]) => [field, typeof value === 'string' ? [value] : value])
-    )
 }
 
 /**

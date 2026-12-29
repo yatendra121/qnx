@@ -27,6 +27,12 @@ const nameSchema = {
 
 for (const [format, [response, errors]] of Object.entries(builds)) {
   const { apiErrorHandler, apiHandler, notFoundHandler, setResponseOptions } = response
+
+  // The stack names the class and starts where the error was created, not in its constructors.
+  const [header, firstFrame] = new errors.NotFoundError().stack.split('\n')
+  assert.equal(header, 'NotFoundError: Resource not found.')
+  assert.match(firstFrame, /node18\.mjs/)
+
   const logged = []
   setResponseOptions({ onServerError: (error) => logged.push(error.message) })
 

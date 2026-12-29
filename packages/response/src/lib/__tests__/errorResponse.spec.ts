@@ -994,7 +994,7 @@ describe('error edge cases', () => {
                 {
                     message: 'Card declined.',
                     error: 'Card declined.',
-                    errorCode: 'internal_server_error'
+                    errorCode: 'server_error'
                 }
             ])
             expect(onServerError.mock.calls.map(([error]) => error)).toEqual([declined])
@@ -1036,6 +1036,37 @@ describe('error edge cases', () => {
             errors: { name: ['Name is required.'] }
         })
     })
+
+    it('sends a 500 when the field errors of an error were overwritten with something else', async () => {
+        const onServerError = vi.fn()
+        setResponseOptions({ onServerError })
+        const error = Object.assign(new ValidationError('x', { errors: { a: 'b' } }), {
+            errors: { email: [{ message: 'Bad.' }] }
+        })
+
+        const { status, body } = await get(() => error)
+
+        expect(status).toBe(500)
+        expect(body.errorCode).toBe('server_error')
+        await sleep(0)
+        expect(onServerError.mock.calls[0]?.[0]).toBe(error)
+    })
+
+    it.each([null, false, ''])(
+        'sends an error whose field errors were overwritten with %j without them',
+        async (errors) => {
+            const upstream = { errors }
+
+            const response = await get(() =>
+                Object.assign(new ConflictError('Email is taken.'), upstream)
+            )
+
+            expect([response.status, response.body]).toEqual([
+                409,
+                { message: 'Email is taken.', error: 'Email is taken.', errorCode: 'conflict' }
+            ])
+        }
+    )
 
     it('gives a ZodError without issues a message', () => {
         const error = Object.assign(new Error(''), { name: 'ZodError', issues: [] })

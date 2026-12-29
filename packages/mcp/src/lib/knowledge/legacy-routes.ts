@@ -96,7 +96,7 @@ function convertError(status: number, payload: string) {
     }
     return {
         becomes: `throw new ApiError(${text}, { status: ${status} })`,
-        note: `Keeps status ${status}. The body becomes \`{ message, error, errorCode }\`, with errorCode from the status text.`
+        note: `Keeps status ${status}. The body becomes \`{ message, error, errorCode }\`, with errorCode from the status.`
     }
 }
 

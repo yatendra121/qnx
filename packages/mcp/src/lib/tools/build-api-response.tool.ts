@@ -172,7 +172,7 @@ export function registerBuildApiResponseTool(server: McpServer) {
                 const apiError = new ApiError(error, { status: customStatusCode, errors })
                 response = captureResponse((res) => errorApiResponse(res, apiError))
                 notes.push(
-                    'Without a code, "errorCode" comes from the status text. Pass { code: \'...\' } in the options to choose it.')
+                    'Without a code, "errorCode" comes from the status. Pass { code: \'...\' } in the options to choose it.')
             } else if (type === 'unauthenticated') {
                 const unauthenticated = new UnauthenticatedUserError(error ?? 'Unauthenticated')
                 response = captureResponse((res) => errorApiResponse(res, unauthenticated))

@@ -63,12 +63,12 @@ describe.each([
     ['ESM', esm],
     ['CJS', cjs]
 ])('the %s build', (_format, errors) => {
-    it('exports exactly the error classes', () => {
+    it('exports exactly the error classes and FieldErrorCollection', () => {
         expect(
             Object.keys(errors)
                 .filter((key) => key !== 'default')
                 .sort()
-        ).toEqual([...classNames])
+        ).toEqual([...classNames, 'FieldErrorCollection'].sort())
     })
 
     it.each(classNames)('keeps the name %s, unminified, on the class and its errors', (name) => {
@@ -119,6 +119,15 @@ describe('an app that loads the package twice (ESM and CJS)', () => {
         expect(invalid).toBeInstanceOf(to.ApiError)
         expect(invalid).not.toBeInstanceOf(to.NotFoundError)
         expect(new from.NotFoundError()).not.toBeInstanceOf(to.ValidationError)
+    })
+
+    it.each([
+        ['an ESM collection', 'the CJS build', esm, cjs],
+        ['a CJS collection', 'the ESM build', cjs, esm]
+    ])('takes %s in %s', (_from, _to, from, to) => {
+        const errors = new from.FieldErrorCollection().addError('email', 'Required.')
+        expect(new to.ValidationError('x', { errors }).errors).toEqual({ email: ['Required.'] })
+        expect(new to.FieldErrorCollection().addErrors(errors).hasErrors('email')).toBe(true)
     })
 
     it("matches a consumer's subclass of the other copy's ApiError", () => {

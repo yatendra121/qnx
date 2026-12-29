@@ -14,6 +14,7 @@
 - [Usage](#-usage)
   - [InvalidValueError](#invalidvalueerror)
   - [ValidationError](#validationerror)
+  - [FieldErrorCollection](#fielderrorcollection)
   - [BadRequestError](#badrequesterror)
   - [UnauthenticatedUserError](#unauthenticatedusererror)
   - [ForbiddenError, NotFoundError, ConflictError, TooManyRequestsError](#forbiddenerror-notfounderror-conflicterror-toomanyrequestserror)
@@ -35,6 +36,7 @@
 | ------- | ----------- |
 | 🎯 **Typed errors** | Each scenario has its own class — no guessing what went wrong |
 | 📦 **Consistent API** | Every constructor takes `(message, options)`, and every error has `status`, `errors` and `code` |
+| 📝 **Collects field errors** | [`FieldErrorCollection`](#fielderrorcollection) gathers the errors of several checks, so the client gets them all at once |
 | 🔗 **Keeps the cause** | Pass the original error as `cause` for your logs; it is never sent to clients |
 | 🔗 **Works with `@qnx/response`** | [Optional](#using-with-qnxresponse): it turns these errors into HTTP responses for you |
 
@@ -93,7 +95,7 @@ Field errors take one message or a list per field, and are always read back as l
 | Property | Type | Description |
 | -------- | ---- | ----------- |
 | `status` | `number` | The HTTP status |
-| `errors` | `ApiResponseErrors \| undefined` | Field errors, such as `{ email: ['Email is required.'] }` |
+| `errors` | `ApiResponseErrors \| undefined` | Field errors, such as `{ email: ['Email is required.'] }`. `undefined` when there are none, never `{}` |
 | `code` | `string \| undefined` | A machine-readable code for clients, sent as `errorCode` by `@qnx/response` |
 
 ### `InvalidValueError`
@@ -117,7 +119,7 @@ error.errors // { currentPassword: ['Current password is incorrect.'] }
 
 ### `ValidationError`
 
-Use when multiple fields fail validation. Pass the field errors as `errors`. To collect them one check at a time, push into a plain object. In the response, `message` is the first field error; the error's own message is sent only when `errors` is empty.
+Use when multiple fields fail validation. Pass the field errors as `errors`. To collect them one check at a time, use a [`FieldErrorCollection`](#fielderrorcollection). In the response, `message` is the first field error; the error's own message is sent only when `errors` is empty.
 
 ```ts
 import { ValidationError } from '@qnx/errors'
@@ -133,15 +135,43 @@ error.status // 400
 error.errors // { email: [...], password: [...] }
 ```
 
-```ts
-import { ValidationError, type ApiResponseErrors } from '@qnx/errors'
+Each field needs one message or a list of messages. TypeScript reports any other structure, such as `{ address: { city: 'Required.' } }` or `{ email: [{ message: 'Bad.' }] }`. In JavaScript, or for an `any` value such as another API's errors, creating the error throws a `TypeError`, so clients always get the same structure. A field that is `undefined`, `null` or an empty list is left out, and a message that repeats on a field is kept once.
 
-const errors: ApiResponseErrors = {}
-if (!email) (errors.email ??= []).push('Email is required.')
-if (password.length < 8) (errors.password ??= []).push('Use at least 8 characters.')
-if (!/\d/.test(password)) (errors.password ??= []).push('Include a number.')
-if (Object.keys(errors).length > 0) throw new ValidationError('Validation failed', { errors })
+---
+
+### `FieldErrorCollection`
+
+Collects field errors one check at a time, so the client gets all of them in one response. Pass it as `errors` to any error class:
+
+```ts
+import { FieldErrorCollection, ValidationError } from '@qnx/errors'
+
+const errors = new FieldErrorCollection()
+if (!email) errors.addError('email', 'Email is required.')
+if (password.length < 8) errors.addError('password', 'Use at least 8 characters.')
+if (!/\d/.test(password)) errors.addError('password', 'Include a number.')
+
+// Ask the database only about an email that can be valid.
+if (!errors.hasErrors('email') && (await users.exists({ email }))) {
+  errors.addError('email', 'Email is taken.')
+}
+
+if (errors.hasErrors()) throw new ValidationError('Validation failed', { errors })
 ```
+
+| Method | Description |
+| ------ | ----------- |
+| `addError(field, message)` | Adds a message to a field. One the field already has isn't added again |
+| `addErrors(errors)` | Adds the errors of several fields, such as `{ email: 'Required.', name: ['Too short.'] }`, or of another collection |
+| `hasErrors(field?)` | Whether there are errors, or errors for one field |
+| `clear()` | Removes all errors |
+| `toJSON()` | The errors as a plain object, such as `{ email: ['Email is required.'] }`. `JSON.stringify` and `res.json` use it too |
+
+`addError`, `addErrors` and `clear` return the collection, so you can chain them. Any field name works, also one that comes from the request.
+
+The collection holds only the messages of each field. The status, `code` and `cause` belong to the error you throw, and the error keeps its own copy of the messages, so clearing the collection later doesn't change it.
+
+When you know the errors at once, a plain object is simpler: `{ errors: { email: 'Email is taken.' } }`.
 
 ---
 
@@ -336,7 +366,7 @@ See [how thrown errors become responses](https://github.com/yatendra121/qnx/tree
 
 ### Using with plain Express
 
-Without `@qnx/response`, write one error middleware and register it after your routes. Send the error's fields for an `ApiError`, and a generic 500 for anything else, so a database message never reaches the client:
+Without `@qnx/response`, write one error middleware and register it after your routes. Send the error's fields for an `ApiError`, the message of Express's own 4xx errors, and a generic 500 for anything else, so a database message never reaches the client:
 
 ```ts
 import type { ErrorRequestHandler } from 'express'
@@ -347,6 +377,8 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, next) => {
   if (err instanceof ApiError) {
     return res.status(err.status).json({ message: err.message, errorCode: err.code, errors: err.errors })
   }
+  // Express's own 4xx errors, such as malformed JSON. `expose` says that the message is safe to show.
+  if (err.expose) return res.status(err.status).json({ message: err.message, errorCode: 'bad_request' })
   console.error(err) // your logger
   res.status(500).json({ message: 'Something went wrong. Please try again.', errorCode: 'server_error' })
 }
@@ -420,11 +452,11 @@ Error
 | `.name` | `string` | The class name, such as `'ValidationError'`. This package's classes set it as a string, so it survives minification. Your own subclasses get their class name |
 | `.stack` | `string \| undefined` | The stack trace (from `Error`) |
 | `.status` | `number` | The HTTP status, from 400 to 599 |
-| `.errors` | `ApiResponseErrors \| undefined` | Field errors, always a list per field |
+| `.errors` | `ApiResponseErrors \| undefined` | Field errors, always a list per field. `undefined` when there are none |
 | `.code` | `string \| undefined` | Sent as `errorCode` |
 | `.cause` | `unknown` | The `cause` option. Like `Error`'s own, it exists only when given |
 
-- `JSON.stringify(error)` and `res.json(error)` send `{ name, message, status, code, errors }`, through `toJSON()`. The `stack` and `cause` are left out, so they never reach a client; log them separately.
+- `JSON.stringify(error)` and `res.json(error)` send `{ name, message, status, code, errors }`, through `toJSON()`. The `stack` and `cause` are left out, so they never reach a client; log them separately. Your own subclass's fields are left out too: to send one, override `toJSON()` and return `{ ...super.toJSON(), retryAfter: this.retryAfter }`.
 - Logs and stack traces show the class name, such as `NotFoundError: Resource not found.`. The package isn't minified, so your bundler decides whether class names are kept.
 
 ### Types
@@ -440,7 +472,7 @@ type ApiResponseErrors = Record<string, string[]>
 
 // The options every error class shares. ApiError also takes `status`.
 interface ApiErrorOptions {
-  errors?: FieldErrors
+  errors?: FieldErrors | FieldErrorCollection
   code?: string // sent as `errorCode`
   cause?: unknown // kept for logs, never sent
 }
@@ -476,19 +508,24 @@ if (err instanceof ApiError) err.status      // type number
 | `super(message, 404)` in your own classes | `super(message, { status: 404 })` |
 | `error.getCode()`, `error.errorCode` | `error.status` |
 | `error.getErrorResponse()?.errors`, `error.errorResponse` | `error.errors` |
-| `ApiResponseErrorsValue` | A plain object: `(errors[key] ??= []).push(message)`. See [ValidationError](#validationerror) |
-| `setErrorCodes({ VALIDATION_ERROR_CODE: 422 })` | Removed: statuses are fixed. For a 422, extend `ApiError`: `super(message, { status: 422, errors })` |
+| `ApiResponseErrorsValue.getInstance()` | `new FieldErrorCollection()`, with the same `addError(key, message)` and `hasErrors()`. See [FieldErrorCollection](#fielderrorcollection) |
+| `.setError(key, message)` on it, which replaced every error | `.clear().addError(key, message)` |
+| `.getErrors()` and `{ errRes: errors.getErrorResponse() }` | `.toJSON()` and `{ errors }` |
+| `setErrorCodes({ VALIDATION_ERROR_CODE: 422 })` | Removed: statuses are fixed. For a 422, extend `ApiError`: `super(message, { status: 422, errors })`. Requests that fail an `apiHandler` schema always get a 400 |
 | `errorCodes`, the `ErrorCodes` type | Removed |
 | `new ServerError(message)` | Unchanged, and the message is now optional |
 | The `ErrorResponse` type | `{ errors?: ApiResponseErrors }`, or use `ApiResponseErrors` directly |
 | `this.name = 'PaymentRequiredError'` in your own classes | Not needed: the class name is used |
 | `new ApiError(message, 400)` for a request that can't be read | `new BadRequestError(message)` |
-| `new ApiError(message, { status: 200 })` or another status below 400 | Throws a `RangeError`: an `ApiError` status is from 400 to 599 |
-| `JSON.stringify(error)` gave `{ name, status, errors, code }` | It also has `message` |
+| `new ApiError(message, 200)` or another status below 400 | Throws a `RangeError`: an `ApiError` status is from 400 to 599 |
+| Field errors of any structure were sent as they were | Creating the error throws a `TypeError` unless each field has a message or a list of messages. A field that is `undefined`, `null` or an empty list is left out, and a repeated message is kept once |
+| `JSON.stringify(error)` gave `{ errorCode, errorResponse, name }` and the fields of your own classes | It gives `{ name, message, status, code, errors }`. To add a field, override `toJSON()` |
 | Your own `NotFoundError`, `ForbiddenError`, `ConflictError` or `TooManyRequestsError` | Import them from this package. They set `code`, so responses also have `errorCode` |
 | TypeScript allowed `import errors from '@qnx/errors'` in ESM projects, which failed in Node | The ESM build has its own declarations, so TypeScript reports it. Use named imports |
 
-In JavaScript, where nothing checks the types, the 0.x forms throw a `TypeError` that shows the 1.0 form: a status number as the second argument, missing options, and `errRes`. Without it, `errRes` would drop the field errors silently.
+TypeScript reports these, except where the error is `any`, as `err` is in an Express error middleware. Search your code for `getCode`, `getErrorResponse`, `errorResponse` and `errorCode` there: `err.errorCode` is now `undefined`, without an error.
+
+In JavaScript, where nothing checks the types, the 0.x constructor forms throw a `TypeError` that shows the 1.0 form: a status number as the second argument, missing options, and `errRes`. Without it, `errRes` would drop the field errors silently.
 
 If you used `setErrorCodes` to send errors with status 200, clients now get the real status (400, 401, 500...). There is no option to keep 200, so update clients that only read the body before upgrading.
 

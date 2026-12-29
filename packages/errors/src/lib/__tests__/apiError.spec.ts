@@ -1,10 +1,13 @@
 import {
     ApiError,
-    ValidationError,
+    ConflictError,
+    FieldErrorCollection,
     InvalidValueError,
     NotFoundError,
-    ConflictError
+    ServerError,
+    ValidationError
 } from '@qnx/errors'
+import type { FieldErrors } from '@qnx/errors'
 
 const errors = { field1: ['Error message 1'], field2: ['Error message 2'] }
 
@@ -27,6 +30,35 @@ describe('ApiError', () => {
         expect(apiError.code).toBeUndefined()
     })
 
+    // One way to say it, so `if (error.errors)` is enough to know whether there are any.
+    it.each([
+        ['undefined', undefined],
+        ['null, as another API may send', null],
+        ['false, from `{ errors: invalid && { ... } }`', false],
+        ['an empty object', {}],
+        ['only fields without errors', { email: [], name: undefined }],
+        ['an empty collection', new FieldErrorCollection()]
+    ])('has undefined errors, also in JSON, for %s', (_, none) => {
+        const apiError = new ApiError('Declined.', {
+            status: 402,
+            errors: none as unknown as FieldErrors
+        })
+        expect(apiError.errors).toBeUndefined()
+        expect(JSON.stringify(apiError)).toBe(
+            '{"name":"ApiError","message":"Declined.","status":402}'
+        )
+    })
+
+    it('does not change the options it is given, and keeps its own copy of the errors', () => {
+        const options = { status: 409, errors: { email: ['Taken.'] }, code: 'taken' }
+        const before = structuredClone(options)
+        const apiError = new ApiError('Taken.', options)
+        expect(options).toEqual(before)
+
+        options.errors.email.push('Added later.')
+        expect(apiError.errors).toEqual({ email: ['Taken.'] })
+    })
+
     it("gives a consumer's subclass its class name", () => {
         class NotFoundError extends ApiError {
             constructor() {
@@ -37,61 +69,23 @@ describe('ApiError', () => {
         expect(new NotFoundError().status).toBe(404)
     })
 
-    it('keeps Error.stackTraceLimit, and a full stack, after collecting the stack once', () => {
-        const limit = Error.stackTraceLimit
+    it('starts the stack at the code that threw, without the constructors', () => {
         const stack = new InvalidValueError('x', { key: 'a' }).stack ?? ''
-        expect(Error.stackTraceLimit).toBe(limit)
+        expect(stack.split('\n')[0]).toBe('InvalidValueError: x')
         expect(stack.split('\n')[1]).toContain('apiError.spec.ts')
-        expect(stack).not.toContain('new ApiError')
-        expect(stack).not.toContain('new ValidationError')
+        expect(stack).not.toMatch(/new (ApiError|ValidationError|InvalidValueError)/)
     })
 
-    it('restores Error.stackTraceLimit when the message cannot be converted to a string', () => {
-        const limit = Error.stackTraceLimit
-        const message = {
-            toString() {
-                throw new Error('no string')
-            }
-        } as unknown as string
-        expect(() => new ApiError(message, { status: 400 })).toThrow('no string')
-        expect(Error.stackTraceLimit).toBe(limit)
-    })
-
-    it('points the stack at the throw site, not the constructor', () => {
-        expect(new ApiError('x', { status: 400 }).stack?.split('\n')[1]).not.toContain(
-            'new ApiError'
-        )
-    })
-})
-
-describe('Error.stackTraceLimit', () => {
-    it.each([undefined, 'ten'])(
-        'behaves like a plain Error when the limit is %o, as some tools set it',
-        (limit) => {
-            const original = Error.stackTraceLimit
-            ;(Error as { stackTraceLimit: unknown }).stackTraceLimit = limit
-            try {
-                const error = new NotFoundError()
-                expect(error.message).toBe('Resource not found.')
-                expect(error.status).toBe(404)
-                // V8 collects no stack at all then, for any Error.
-                expect(error.stack).toBe(new Error('x').stack)
-                expect((Error as { stackTraceLimit: unknown }).stackTraceLimit).toBe(limit)
-            } finally {
-                Error.stackTraceLimit = original
+    it("does the same for a consumer's subclass, with its class name in the first line", () => {
+        class BusinessRuleError extends ApiError {
+            constructor(message: string) {
+                super(message, { status: 422 })
             }
         }
-    )
-
-    it('collects no frames when the limit is 0, and leaves it at 0', () => {
-        const original = Error.stackTraceLimit
-        Error.stackTraceLimit = 0
-        try {
-            expect(new NotFoundError().stack).toBe('NotFoundError: Resource not found.')
-            expect(Error.stackTraceLimit).toBe(0)
-        } finally {
-            Error.stackTraceLimit = original
-        }
+        const [header, firstFrame] = (new BusinessRuleError('Closed.').stack ?? '').split('\n')
+        expect(header).toBe('BusinessRuleError: Closed.')
+        expect(firstFrame).toContain('apiError.spec.ts')
+        expect(firstFrame).not.toContain('BusinessRuleError')
     })
 })
 
@@ -160,6 +154,38 @@ describe('toJSON', () => {
             '{"name":"ApiError","message":"x","status":402}'
         )
     })
+
+    it("leaves out a subclass's own fields, which it can add in its own toJSON", () => {
+        class LockedError extends ApiError {
+            constructor(readonly until: string) {
+                super('Locked.', { status: 423 })
+            }
+        }
+        class PublicLockedError extends LockedError {
+            override toJSON() {
+                return { ...super.toJSON(), until: this.until }
+            }
+        }
+        const json = { message: 'Locked.', status: 423 }
+        expect(JSON.parse(JSON.stringify(new LockedError('noon')))).toEqual({
+            ...json,
+            name: 'LockedError'
+        })
+        expect(JSON.parse(JSON.stringify(new PublicLockedError('noon')))).toEqual({
+            ...json,
+            name: 'PublicLockedError',
+            until: 'noon'
+        })
+    })
+
+    it('has what is needed to create the error again, such as in another service', () => {
+        const error = new ConflictError('Taken.', { errors: { email: 'Taken.' }, code: 'taken' })
+        const received = JSON.parse(JSON.stringify(error))
+        expect(new ApiError(received.message, received).toJSON()).toEqual({
+            ...error.toJSON(),
+            name: 'ApiError'
+        })
+    })
 })
 
 describe('cause', () => {
@@ -176,6 +202,13 @@ describe('cause', () => {
         expect(new ApiError('x', { status: 400, cause: 1 }).cause).toBe(1)
         expect(new ValidationError('x', { errors: {}, cause: 2 }).cause).toBe(2)
         expect(new InvalidValueError('x', { key: 'a', cause: 3 }).cause).toBe(3)
+    })
+
+    // Anything can be thrown, so a caught value may not be an Error.
+    it.each([null, 0, '', 'timeout', { code: 'ECONNRESET' }])('can be any value: %j', (cause) => {
+        const error = new ServerError(undefined, { cause })
+        expect(error.cause).toBe(cause)
+        expect(error.toJSON()).not.toHaveProperty('cause')
     })
 })
 

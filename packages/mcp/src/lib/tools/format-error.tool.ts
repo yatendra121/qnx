@@ -1,5 +1,5 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { ApiError,
+import { ApiError, FieldErrorCollection,
     ValidationError, InvalidValueError, UnauthenticatedUserError, ServerError } from '@qnx/errors'
 import { errorApiResponse } from '@qnx/response'
 import { z } from 'zod'
@@ -49,17 +49,8 @@ export function registerFormatErrorTool(server: McpServer) {
         },
         async ({ errorClass, message, statusCode, fields }) => {
             const notes: string[] = []
-            const collectErrors = () => {
-                const collected: Record<string, string[]> = {}
-                for (const { field, message: fieldMessage } of fields ?? []) {
-                    // An own-property check, so a field named "constructor" doesn't read Object.prototype.
-                    const list = Object.hasOwn(collected, field)
-                        ? collected[field]
-                        : (collected[field] = [])
-                    list.push(fieldMessage)
-                }
-                return collected
-            }
+            const errors = new FieldErrorCollection()
+            for (const entry of fields ?? []) errors.addError(entry.field, entry.message)
             let error: ApiError
 
             if (fields?.length && (errorClass === 'UnauthenticatedUserError' || errorClass === 'ServerError')) {
@@ -75,13 +66,13 @@ export function registerFormatErrorTool(server: McpServer) {
                 }
                 error = new ApiError(message, {
                     status: statusCode,
-                    errors: fields?.length ? collectErrors() : undefined
+                    errors: errors.hasErrors() ? errors : undefined
                 })
             } else if (errorClass === 'ValidationError') {
                 if (!fields || fields.length === 0) {
                     return toolError(`Error: ValidationError requires at least one entry in "fields". ${paramRequirements.ValidationError}`)
                 }
-                error = new ValidationError(message, { errors: collectErrors() })
+                error = new ValidationError(message, { errors })
                 notes.push('The response\'s "message" and "error" are the first field\'s first message, not this class\'s message.')
             } else if (errorClass === 'InvalidValueError') {
                 if (fields?.length !== 1) {
@@ -98,7 +89,7 @@ export function registerFormatErrorTool(server: McpServer) {
             } else {
                 error = new ServerError(message)
                 notes.push(
-                    "This message reaches the client, so keep it safe to show. onServerError isn't called for this class, so log the original error yourself."
+                    'This message reaches the client, so keep it safe to show. The error is passed to onServerError like every 5xx; pass the original error as cause so the log has it.'
                 )
             }
 

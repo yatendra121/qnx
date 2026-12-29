@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fieldKey } from '../fieldErrors'
+import { fieldKey } from '../fieldKey'
 
 describe('fieldKey', () => {
     it('joins a path with dots, and uses the root key for an empty path', () => {

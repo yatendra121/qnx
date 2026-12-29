@@ -21,6 +21,8 @@ The hosted MCP server at `https://qnx-mcp-server.vercel.app/mcp` always serves t
 
 A `^0.x` range in your package.json never installs 1.0, so nothing changes until you edit it. Upgrade `@qnx/response` and `@qnx/errors` together: `@qnx/response` 1.0 needs `@qnx/errors` 1.0.
 
+To stay on `@qnx/response` 0.8, list `@qnx/errors` in your package.json too, as `^0.8.19`. `@qnx/response` 0.8 accepts any later `@qnx/errors`, so without that line, an install without a lockfile picks 1.0 once it is `latest`. The app then fails at startup with `does not provide an export named 'errorCodes'`.
+
 The beta is published under the `next` tag:
 
 ```bash
@@ -55,7 +57,7 @@ Every constructor takes `(message, options)`. Every error has the same `status`,
 
 ### Code that no longer works
 
-TypeScript reports each of these. In JavaScript, the 0.x forms throw a `TypeError` that shows the 1.0 form.
+TypeScript reports each of these, except where the error is `any`, as `err` is in an Express error middleware. Search for `getCode`, `getErrorResponse`, `errorResponse` and `errorCode` there: `err.errorCode` is now `undefined`, without an error. In JavaScript, the 0.x constructor forms throw a `TypeError` that shows the 1.0 form.
 
 | 0.x | 1.0 |
 | --- | --- |
@@ -65,23 +67,28 @@ TypeScript reports each of these. In JavaScript, the 0.x forms throw a `TypeErro
 | `super(message, 404)` in your own classes | `super(message, { status: 404 })` |
 | `error.getCode()`, `error.errorCode` | `error.status` |
 | `error.getErrorResponse()?.errors`, `error.errorResponse` | `error.errors` |
-| `ApiResponseErrorsValue` | A plain object: `(errors[key] ??= []).push(message)` |
-| `setErrorCodes({ VALIDATION_ERROR_CODE: 422 })` | Removed: statuses are fixed. For a 422, use `new ApiError(message, { status: 422, errors })` |
+| `ApiResponseErrorsValue.getInstance()` | `new FieldErrorCollection()`, with the same `addError(key, message)` and `hasErrors()` |
+| `.setError(key, message)` on it, which replaced every error | `.clear().addError(key, message)` |
+| `.getErrors()` and `{ errRes: errors.getErrorResponse() }` | `.toJSON()` and `{ errors }` |
+| `setErrorCodes({ VALIDATION_ERROR_CODE: 422 })` | Removed: statuses are fixed. For a 422, use `new ApiError(message, { status: 422, errors })`. Requests that fail an `apiHandler` schema always get a 400 |
 | `errorCodes`, the `ErrorCodes` type | Removed |
 | The `ErrorResponse` type | `{ errors?: ApiResponseErrors }`, or `ApiResponseErrors` directly |
-| `new ApiError(message, { status: 200 })` or another status below 400 | Throws a `RangeError`: an `ApiError` status is from 400 to 599 |
+| `new ApiError(message, 200)` or another status below 400 | Throws a `RangeError`: an `ApiError` status is from 400 to 599 |
 
 ### Behaviour that changed
 
 | 0.x | 1.0 |
 | --- | --- |
 | `setErrorCodes` could send errors with status 200 | Errors always have their real status: 400, 401, 404, 500... There is no option to keep 200, so update clients that only read the body first |
-| `JSON.stringify(error)` gave `{ name, status, errors, code }` | It also has `message` |
+| Field errors of any structure were sent as they were | Creating the error throws a `TypeError` unless each field has a message or a list of messages. TypeScript reports the wrong ones, except for `any` values |
+| A field with an empty list was sent, and a message added twice was sent twice | The field is left out, and the message is sent once. When no field has an error, `error.errors` is `undefined` |
+| `JSON.stringify(error)` gave `{ errorCode, errorResponse, name }` and the fields of your own classes | It gives `{ name, message, status, code, errors }`. To add a field, override `toJSON()` |
 | `this.name = 'PaymentRequiredError'` was needed in your own classes | The class name is used |
 
 ### New
 
 - `BadRequestError` (400), `NotFoundError` (404), `ForbiddenError` (403), `ConflictError` (409) and `TooManyRequestsError` (429). Replace your own copies of these classes with them.
+- `FieldErrorCollection` collects field errors one check at a time. Pass it as `errors` to any error class, or to `.setErrors()`.
 - Every class takes optional `{ errors, code, cause }`. Field errors can be a string or a list per field. `cause` is kept for logs and never sent.
 - `InvalidValueError`, `UnauthenticatedUserError` and `ServerError` keep their constructors. `ServerError`'s message is now optional.
 
@@ -100,7 +107,7 @@ TypeScript reports each of these. In JavaScript, a removed function is `undefine
 | `invalidApiResponse(res, errors)` | `throw new ValidationError('Validation failed', { errors })`, or `errorApiResponse(res, ...)` outside a handler |
 | `unauthenticateApiResponse(res)` | `throw new UnauthenticatedUserError()`, or `errorApiResponse(res, new UnauthenticatedUserError())` outside a handler |
 | `serverErrorApiResponse(res, error)` | `errorApiResponse(res, error)` |
-| `ApiResponseErrorsValue` | A plain object |
+| `ApiResponseErrorsValue` | `FieldErrorCollection` from `@qnx/errors`, see [above](#code-that-no-longer-works) |
 | `errorFormatter` (express-validator) | `formatWith(({ msg }) => [msg])` |
 | `resourceRoute(router, controller)` | Register each route with `router.get(...)` and `apiHandler` |
 | `.setError(message)` | `.setMessage(message)`. On an error response, `error` is always the same as `message` |
@@ -123,6 +130,7 @@ These compile and run, but behave differently. Check each one.
 | `.setStatusCode()` accepted any number, and an invalid one failed when the response was sent | It throws a `RangeError` when called, for anything but an integer from 200 to 599 | |
 | A function that called `next()` and then returned a value or threw also sent a response | Nothing is sent after `next()`. A thrown error goes to `onServerError` | |
 | An error thrown after the response had started was dropped, and a half-sent response hung | It goes to `onServerError`, and an unfinished response is closed | |
+| `.setErrors()` sent any structure as it was | It throws a `TypeError` unless each field has a message or a list of messages. A field that is `undefined`, `null` or an empty list is left out, and a repeated message is sent once | |
 | `.setErrors()` without `.setStatusCode()` sent 200 | It sends 400. An empty object, `setErrors({})`, counts as no field errors and still sends 200 | |
 | Your own `ApiResponse` subclass could add fields to the body as properties | Only what the methods set is sent | Add them with `this.setAdditional({ page })`. `data`, `message` and the other fields are now private |
 | `.setErrorCode()` on a success response sent `errorCode` | `errorCode` is sent only from status 400, so it always means an error | |
@@ -138,7 +146,7 @@ Success bodies are unchanged, except that the fields always come in the same ord
 | Validation errors had `errors` and `error` (the first field error), without `message` | They also have `message`, the same first field error, and `errorCode: "validation_failed"` |
 | Other errors with field errors sent their first field error as `error` | `error` is always the same as `message` |
 | `UnauthenticatedUserError` always sent `Unauthenticated` | Its message is sent |
-| Validation errors, unexpected 500s, body-parser errors and `ApiError`s without a `code` had no `errorCode` | Every error response has one: `validation_failed`, `server_error`, the class's default such as `not_found`, or one from the status text, such as `unprocessable_entity` for 422 |
+| Validation errors, unexpected 500s, body-parser errors and `ApiError`s without a `code` had no `errorCode` | Every error response has one: `validation_failed`, `server_error`, the class's default such as `not_found`, or one from the status, such as `unprocessable_entity` for 422 |
 | The default 500 message was "Internal Server Error" | "Something went wrong. Please try again." Set `serverErrorMessage` to change it |
 
 A 1.0 error body:
@@ -287,7 +295,7 @@ app.use(apiErrorHandler)
 
 ### If you used an earlier 1.0 beta
 
-Two things changed in handlers after 1.0.0-beta.6.
+Two things changed in handlers after 1.0.0-beta.6, and two in errors after 1.0.0-beta.8.
 
 **Only `next()` continues.** Up to beta.6, middleware in `app.use()` and `router.use()` continued when it returned nothing, and a route that takes `res` sent a 204 when it returned nothing. See the first row of [Behaviour that changed without an error](#behaviour-that-changed-without-an-error).
 
@@ -320,6 +328,10 @@ export const handlerWithAuth = <Schemas extends RequestSchemas>(
 ```
 
 `context` ran before the validation, and `getAuth` now runs after it. To send the 401 first, check who sent the request in a middleware before the handler, as [the README](packages/response/README.md#give-handlers-the-signed-in-user) shows.
+
+**Field errors are checked and tidied after beta.8.** Creating an error, or calling `.setErrors()`, throws a `TypeError` unless each field has a message or a list of messages. A field that is `undefined`, `null` or an empty list is left out, and a repeated message is kept once. When no field has an error, `error.errors` is `undefined`; up to beta.8 it could be `{}`. Update `@qnx/errors` and `@qnx/response` together, because `@qnx/response` now needs the new `FieldErrorCollection`.
+
+**A status has one `errorCode` after beta.8.** Without a `code` of its own, a 401 now sends `unauthenticated` and a 500 sends `server_error`, as `UnauthenticatedUserError` and `ServerError` do. Up to beta.8, `new ApiError(message, { status: 401 })` and `.setStatusCode(401)` sent `unauthorized`, and with a 500, `internal_server_error`. Check your clients for those two codes.
 
 ## @qnx/client
 

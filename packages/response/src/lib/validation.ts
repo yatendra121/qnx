@@ -1,7 +1,7 @@
-import { ValidationError } from '@qnx/errors'
+import { FieldErrorCollection, ValidationError } from '@qnx/errors'
 import type { Request as ExRequest } from 'express'
-import { fieldKey, groupFieldErrors } from './fieldErrors'
-import type { PathSegment } from './fieldErrors'
+import { fieldKey } from './fieldKey'
+import type { PathSegment } from './fieldKey'
 
 /**
  * The Standard Schema interface (https://standardschema.dev), implemented by zod 4, valibot,
@@ -107,7 +107,7 @@ export function assertRequestSchemas(schemas: unknown) {
  * @internal
  */
 export async function validateRequest(req: ExRequest, schemas: RequestSchemas): Promise<void> {
-    const failures: Array<[field: string, message: string]> = []
+    const errors = new FieldErrorCollection()
     const parsed: PropertyDescriptorMap = {}
 
     for (const part of requestParts) {
@@ -124,15 +124,14 @@ export async function validateRequest(req: ExRequest, schemas: RequestSchemas): 
             continue
         }
         // A failure without issues still fails: the part's raw value must not reach the function.
-        if (result.issues.length === 0) failures.push([part, 'Invalid value.'])
+        if (result.issues.length === 0) errors.addError(part, 'Invalid value.')
         // An issue about the whole part, such as a missing body, is keyed by the part's name.
-        for (const issue of result.issues)
-            failures.push([fieldKey(issue.path, part), issue.message])
+        for (const issue of result.issues) {
+            errors.addError(fieldKey(issue.path, part), issue.message)
+        }
     }
 
-    if (failures.length > 0) {
-        throw new ValidationError('Validation failed', { errors: groupFieldErrors(failures) })
-    }
+    if (errors.hasErrors()) throw new ValidationError('Validation failed', { errors })
 
     // The schemas' output types reach your function through ValidatedRequest; Express's own
     // types for these fields don't know them. Express 5 defines `query` as a getter on the

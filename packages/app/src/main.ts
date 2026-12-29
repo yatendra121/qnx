@@ -3,7 +3,13 @@
  * This is only a minimal backend to get started.
  */
 
-import { ApiError, InvalidValueError, UnauthenticatedUserError, ValidationError } from '@qnx/errors'
+import {
+    ApiError,
+    FieldErrorCollection,
+    InvalidValueError,
+    UnauthenticatedUserError,
+    ValidationError
+} from '@qnx/errors'
 import type { FieldErrors } from '@qnx/errors'
 import {
     apiErrorHandler,
@@ -91,9 +97,9 @@ app.get(
 app.get(
     '/validation-error',
     apiHandler(() => {
-        const errors: Record<string, string[]> = {}
-        ;(errors['foo'] ??= []).push('Foo is required.')
-        ;(errors['bar'] ??= []).push('Bar is required.')
+        const errors = new FieldErrorCollection()
+            .addError('foo', 'Foo is required.')
+            .addError('bar', 'Bar is required.')
 
         // The message is sent only without field errors; here it's the first field error.
         throw new ValidationError('Validation failed', { errors })

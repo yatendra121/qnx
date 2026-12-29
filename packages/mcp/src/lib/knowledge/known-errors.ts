@@ -247,12 +247,12 @@ try {
         docs: 'get-response-docs { "pattern": "install" }'
     },
     {
-        id: 'qnx-errors-too-old',
+        id: 'qnx-errors-version-mismatch',
         package: 'errors',
-        title: '@qnx/errors is too old for @qnx/response',
-        patterns: [/does not provide an export named '(ApiError|ValidationError|InvalidValueError|ApiResponseErrorsValue|setErrorCodes)'/i],
-        cause: "This version of @qnx/errors doesn't have that export. @qnx/response needs @qnx/errors 0.8.8 or later.",
-        fix: 'Upgrade them together.',
+        title: '@qnx/errors and your code or @qnx/response are from different versions',
+        patterns: [/'@qnx\/errors' does not provide an export named/i],
+        cause: "The installed @qnx/errors doesn't have that export. errorCodes, setErrorCodes and ApiResponseErrorsValue were removed in 1.0, and @qnx/response 0.8 imports errorCodes. FieldErrorCollection, NotFoundError and the other classes for one status are new in 1.0, and @qnx/response 1.0 imports them.",
+        fix: 'Install the same version of both. To stay on 0.8, list @qnx/errors in your package.json as ^0.8.19.',
         code: 'npm install @qnx/errors@latest @qnx/response@latest',
         docs: 'get-error-class-docs { "errorClass": "install" }'
     },

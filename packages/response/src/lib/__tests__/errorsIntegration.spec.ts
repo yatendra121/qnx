@@ -5,6 +5,7 @@ import {
     ApiError,
     BadRequestError,
     ConflictError,
+    FieldErrorCollection,
     ForbiddenError,
     InvalidValueError,
     NotFoundError,
@@ -13,7 +14,13 @@ import {
     UnauthenticatedUserError,
     ValidationError
 } from '@qnx/errors'
-import { apiErrorHandler, apiHandler, errorApiResponse, setResponseOptions } from '@qnx/response'
+import {
+    apiErrorHandler,
+    apiHandler,
+    errorApiResponse,
+    initializeApiResponse,
+    setResponseOptions
+} from '@qnx/response'
 
 afterEach(() => setResponseOptions({ onServerError: null }))
 
@@ -42,6 +49,37 @@ const cases: Array<{
             error: 'Email is required.',
             errorCode: 'validation_failed',
             errors: { email: ['Email is required.'], age: ['Too low.', 'Not a number.'] }
+        }
+    },
+    {
+        name: 'ValidationError with a FieldErrorCollection',
+        create: () =>
+            new ValidationError('Validation failed', {
+                errors: new FieldErrorCollection()
+                    .addError('email', 'Email is required.')
+                    .addErrors({ age: ['Too low.', 'Not a number.', 'Too low.'] })
+            }),
+        status: 400,
+        body: {
+            message: 'Email is required.',
+            error: 'Email is required.',
+            errorCode: 'validation_failed',
+            errors: { email: ['Email is required.'], age: ['Too low.', 'Not a number.'] }
+        }
+    },
+    {
+        name: 'ConflictError with a FieldErrorCollection and a code',
+        create: () =>
+            new ConflictError('Already registered.', {
+                errors: new FieldErrorCollection().addError('email', 'Email is taken.'),
+                code: 'email_taken'
+            }),
+        status: 409,
+        body: {
+            message: 'Already registered.',
+            error: 'Already registered.',
+            errorCode: 'email_taken',
+            errors: { email: ['Email is taken.'] }
         }
     },
     {
@@ -183,9 +221,13 @@ describe('every @qnx/errors class', () => {
         expect(error.cause).toBe(cause)
     })
 
-    it('sends a ValidationError with empty field errors with its own message and no errors', async () => {
+    it.each([
+        ['an empty object', {}],
+        ['only empty lists', { email: [] }],
+        ['an empty collection', new FieldErrorCollection()]
+    ])('sends a ValidationError with %s with its own message and no errors', async (_, errors) => {
         const response = await request(
-            appThrowing(() => new ValidationError('Nothing to save.', { errors: {} }))
+            appThrowing(() => new ValidationError('Nothing to save.', { errors }))
         ).get('/handler')
 
         expect(response.status).toBe(400)
@@ -194,5 +236,39 @@ describe('every @qnx/errors class', () => {
             error: 'Nothing to save.',
             errorCode: 'validation_failed'
         })
+    })
+
+    // A client that checks for 'unauthenticated' must not miss a 401 that was raised another way.
+    it.each([
+        new BadRequestError(),
+        new UnauthenticatedUserError(),
+        new ForbiddenError(),
+        new NotFoundError(),
+        new ConflictError(),
+        new TooManyRequestsError(),
+        new ServerError()
+    ])('has the code that any other error with its status gets: $status $code', async (error) => {
+        setResponseOptions({ onServerError: () => undefined })
+        const { status, code } = error
+        const app = express()
+        app.get('/class', () => {
+            throw error
+        })
+        app.get('/api-error', () => {
+            throw new ApiError('x', { status })
+        })
+        app.get('/express-error', () => {
+            throw Object.assign(new Error('x'), { status, expose: true })
+        })
+        app.get(
+            '/builder',
+            apiHandler(() => initializeApiResponse().setStatusCode(status))
+        )
+        app.use(apiErrorHandler)
+
+        for (const path of ['/class', '/api-error', '/express-error', '/builder']) {
+            const response = await request(app).get(path)
+            expect([path, response.status, response.body.errorCode]).toEqual([path, status, code])
+        }
     })
 })

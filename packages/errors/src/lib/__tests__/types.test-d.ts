@@ -1,6 +1,7 @@
 import { describe, expectTypeOf, it } from 'vitest'
 import {
     ApiError,
+    FieldErrorCollection,
     InvalidValueError,
     ServerError,
     UnauthenticatedUserError,
@@ -18,7 +19,7 @@ import * as errorsModule from '@qnx/errors'
 describe('public types', () => {
     it('takes (message, options) in every constructor', () => {
         expectTypeOf<ApiErrorOptions>().toEqualTypeOf<{
-            errors?: FieldErrors
+            errors?: FieldErrors | FieldErrorCollection
             code?: string
             cause?: unknown
         }>()
@@ -26,7 +27,10 @@ describe('public types', () => {
             [message: string, options: ApiErrorOptions & { status: number }]
         >()
         expectTypeOf(ValidationError).constructorParameters.toEqualTypeOf<
-            [message: string, options: ApiErrorOptions & { errors: FieldErrors }]
+            [
+                message: string,
+                options: ApiErrorOptions & { errors: FieldErrors | FieldErrorCollection }
+            ]
         >()
         expectTypeOf(InvalidValueError).constructorParameters.toEqualTypeOf<
             [message: string, options: Omit<ApiErrorOptions, 'errors'> & { key: string }]
@@ -90,6 +94,33 @@ describe('public types', () => {
         expectTypeOf(errorsModule).not.toHaveProperty('ApiResponseErrorsValue')
         expectTypeOf(errorsModule).not.toHaveProperty('setErrorCodes')
         expectTypeOf(errorsModule).not.toHaveProperty('errorCodes')
+    })
+
+    it('collects field errors with five methods, and nothing else is public', () => {
+        expectTypeOf<keyof FieldErrorCollection>().toEqualTypeOf<
+            'addError' | 'addErrors' | 'hasErrors' | 'clear' | 'toJSON'
+        >()
+        expectTypeOf(FieldErrorCollection).constructorParameters.toEqualTypeOf<[]>()
+        const errors = new FieldErrorCollection()
+        expectTypeOf(errors.addError('email', 'Required.')).toEqualTypeOf<FieldErrorCollection>()
+        expectTypeOf(errors.addErrors(errors).clear()).toEqualTypeOf<FieldErrorCollection>()
+        expectTypeOf(errors.hasErrors).parameters.toEqualTypeOf<[field?: string]>()
+        expectTypeOf(errors.toJSON()).toEqualTypeOf<ApiResponseErrors>()
+
+        // What a validator returns, with a list for each field that failed.
+        const found = {} as { email?: string[]; name?: string[] }
+        void (() => errors.addErrors(found))
+
+        // @ts-expect-error one message at a time: addErrors takes lists
+        void (() => errors.addError('email', ['Required.']))
+        // @ts-expect-error a message is text
+        void (() => errors.addErrors({ email: { message: 'Required.' } }))
+        // @ts-expect-error errors belong to a field
+        void (() => errors.addErrors(['Required.']))
+        // @ts-expect-error pass error.errors, not the error
+        void (() => errors.addErrors(new ConflictError()))
+        // @ts-expect-error a Map is not a collection
+        void (() => new ValidationError('x', { errors: new Map([['email', 'Required.']]) }))
     })
 
     it('gives each fixed-status class a literal status', () => {

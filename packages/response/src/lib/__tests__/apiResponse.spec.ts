@@ -1,6 +1,7 @@
 import express from 'express'
 import request from 'supertest'
 import { describe, expect, it } from 'vitest'
+import { FieldErrorCollection } from '@qnx/errors'
 import { ApiResponse, initializeApiResponse } from '@qnx/response'
 
 /** The response a client receives when an Express route sends the builder. */
@@ -147,15 +148,52 @@ describe('ApiResponse', () => {
         expect(Object.keys(body.errors)).toEqual(['__proto__'])
     })
 
-    it('uses the first field error as the message when an earlier field has none', async () => {
-        const errors = { email: [], name: ['Name is required.'] }
+    it.each([
+        ['a nested object', { address: { city: 'Required.' } }],
+        ['objects in the list', { email: [{ message: 'Bad.' }] }],
+        ['nothing', undefined],
+        ['a list without field names', ['Bad.']]
+    ])('throws a TypeError for %s in setErrors, when it is set', (_, wrong) => {
+        expect(() => ApiResponse.getInstance().setErrors(wrong as never)).toThrow(TypeError)
+    })
 
-        expect(await sendBody(ApiResponse.getInstance().setErrors(errors))).toEqual({
+    it.each([[[]], [null]])('leaves out a field whose errors are %j', async (none) => {
+        const errors = { email: none as string[], name: ['Name is required.'] }
+
+        expect(await sendBody(ApiResponse.getInstance().setErrors(errors))).toStrictEqual({
             message: 'Name is required.',
             error: 'Name is required.',
             errorCode: 'validation_failed',
-            errors
+            errors: { name: ['Name is required.'] }
         })
+    })
+
+    it('takes a FieldErrorCollection in setErrors, as it is at that moment', async () => {
+        const errors = new FieldErrorCollection().addError('email', 'Email is taken.')
+        const response = ApiResponse.getInstance().setErrors(errors)
+        errors.addError('name', 'Added later.')
+
+        const { status, body } = await send(response)
+
+        expect(status).toBe(400)
+        expect(body).toEqual({
+            message: 'Email is taken.',
+            error: 'Email is taken.',
+            errorCode: 'validation_failed',
+            errors: { email: ['Email is taken.'] }
+        })
+    })
+
+    it('sends no field errors after setErrors with an empty collection', async () => {
+        const response = ApiResponse.getInstance()
+            .setErrors({ email: 'Email is taken.' })
+            .setErrors(new FieldErrorCollection())
+            .setMessage('Saved.')
+
+        const { status, body } = await send(response)
+
+        expect(status).toBe(200)
+        expect(body).toEqual({ message: 'Saved.' })
     })
 
     it('can be sent twice with the same body', async () => {

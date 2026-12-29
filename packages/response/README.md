@@ -285,6 +285,17 @@ throw new ValidationError('Validation failed', {
 
 The response's `message` is the first field error, "Choose a later date." here. `ValidationError`'s own message is sent only when `errors` is empty.
 
+When several checks can each find an error, collect them in a [`FieldErrorCollection`](https://github.com/yatendra121/qnx/tree/main/packages/errors#fielderrorcollection), so the client gets them all at once:
+
+```ts
+import { FieldErrorCollection, ValidationError } from '@qnx/errors'
+
+const errors = new FieldErrorCollection()
+if (startDate < today) errors.addError('startDate', 'Choose a later date.')
+if (seats > seatsLeft) errors.addError('seats', `Only ${seatsLeft} seats are left.`)
+if (errors.hasErrors()) throw new ValidationError('Validation failed', { errors })
+```
+
 ## Errors
 
 Throw an error from [`@qnx/errors`](https://github.com/yatendra121/qnx/tree/main/packages/errors) anywhere in a handler, or in code it calls. Clients see its message, so write it for users.
@@ -483,7 +494,7 @@ Create one with `initializeApiResponse()`; `new ApiResponse()` and `ApiResponse.
 | `setMessage(message)` | Sets `message` |
 | `setStatusCode(status)` | Sets the status, from 200 to 599. Defaults to the one set with `res.status()`, or 400 with field errors, or 200 |
 | `setAdditional(fields)` | Adds top-level fields, such as `total`. It can't set the [standard fields](#response-format) |
-| `setErrors(errors)` | Sets field errors: a message or a list of messages per field |
+| `setErrors(errors)` | Sets field errors: a message or a list of messages per field, or a `FieldErrorCollection`. Anything else throws a `TypeError` |
 | `setErrorCode(code)` | Sets `errorCode`, sent only from status 400. Defaults to `validation_failed` for a 400 with field errors, or one from the status, such as `too_many_requests` for 429 |
 | `send(res)` | Sends the response. Not needed when you return the builder from a handler |
 

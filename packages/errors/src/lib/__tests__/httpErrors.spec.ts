@@ -10,6 +10,7 @@ import {
     TooManyRequestsError,
     BadRequestError
 } from '@qnx/errors'
+import type { FieldErrors } from '@qnx/errors'
 
 const errors = { field1: ['Error message 1'], field2: ['Error message 2'] }
 
@@ -46,12 +47,22 @@ describe('field errors', () => {
         })
     })
 
-    it('keeps field errors that are already lists without copying them', () => {
-        const errors = { email: ['Required.'] }
-        expect(new ValidationError('x', { errors }).errors).toBe(errors)
+    it('have a copy of the lists, without the empty ones', () => {
+        const errors = { email: ['Required.'], name: [] }
+        const error = new ValidationError('x', { errors })
+        errors.email.push('Added later.')
+        expect(error.errors).toEqual({ email: ['Required.'] })
     })
 
-    it('keeps a field named "__proto__" as a field, not the prototype', () => {
+    // Every structure is covered in fieldErrorCollection.spec.ts.
+    it('throw a TypeError for another structure', () => {
+        const errors = { address: { city: 'Required.' } } as unknown as FieldErrors
+        const message = 'Each error of "address" must be a string.'
+        expect(() => new ValidationError('x', { errors })).toThrow(new TypeError(message))
+        expect(() => new ApiError('x', { status: 422, errors })).toThrow(new TypeError(message))
+    })
+
+    it('can have a field named "__proto__", which does not become the prototype', () => {
         const errors = JSON.parse('{"__proto__": "Bad.", "a": ["b"]}')
         const error = new ValidationError('x', { errors })
         expect(Object.keys(error.errors ?? {})).toEqual(['__proto__', 'a'])
@@ -69,6 +80,19 @@ describe('InvalidValueError', () => {
         expect(invalidValueError.status).toBe(400)
         expect(invalidValueError.message).toBe('Username is invalid.')
         expect(invalidValueError.errors).toEqual({ username: ['Username is invalid.'] })
+    })
+
+    // It builds `{ [key]: ... }` itself, and the key can come from the request.
+    it.each(['constructor', 'toString', '__proto__'])('takes "%s" as the key', (key) => {
+        const error = new InvalidValueError('Unknown field.', { key })
+        expect(Object.entries(error.errors ?? {})).toEqual([[key, ['Unknown field.']]])
+        expect(JSON.stringify(error)).toContain(`{"${key}":["Unknown field."]}`)
+    })
+
+    it('has only its field error: the key is not kept on the error', () => {
+        const error = new InvalidValueError('Taken.', { key: 'email' })
+        expect(error).not.toHaveProperty('key')
+        expect(Object.keys(error).sort()).toEqual(['code', 'errors', 'name', 'status'])
     })
 
     it('accepts a code', () => {

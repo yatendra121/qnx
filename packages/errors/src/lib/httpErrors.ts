@@ -1,6 +1,6 @@
 import { ApiError, registerBuiltIn } from './apiError'
 import type { ApiErrorOptions } from './apiError'
-import type { FieldErrors } from './types'
+import type { FieldErrorCollection, FieldErrors } from './fieldErrorCollection'
 
 /**
  * The request is invalid in a way that isn't about one field, such as an unreadable body.
@@ -37,7 +37,10 @@ export class ValidationError extends ApiError {
      * @param message - Sent only when `errors` is empty; otherwise the first field error is sent.
      * @param options - The field `errors`, and an optional `code` and `cause`.
      */
-    constructor(message: string, options: ApiErrorOptions & { errors: FieldErrors }) {
+    constructor(
+        message: string,
+        options: ApiErrorOptions & { errors: FieldErrors | FieldErrorCollection }
+    ) {
         // JavaScript callers get no compile error for a missing options object.
         if (typeof options !== 'object' || options === null) {
             throw new TypeError(
@@ -59,8 +62,7 @@ export class InvalidValueError extends ValidationError {
      * @param options - The field name as `key`, and an optional `code` and `cause`.
      */
     constructor(message: string, options: Omit<ApiErrorOptions, 'errors'> & { key: string }) {
-        const { key, ...rest } = options
-        super(message, { ...rest, errors: { [key]: [message] } })
+        super(message, { ...options, errors: { [options.key]: message } })
     }
 }
 
@@ -162,8 +164,7 @@ export class TooManyRequestsError extends ApiError {
 
 /**
  * A failure the user can't fix, with a message that is safe to show. Status 500, `errorCode`
- * `'server_error'`. `@qnx/response`
- * reports it to `onServerError` like any other 500.
+ * `'server_error'`. `@qnx/response` reports it to `onServerError` like any other 500.
  */
 export class ServerError extends ApiError {
     static {
