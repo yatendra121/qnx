@@ -10,9 +10,10 @@ export { packageJson }
 /**
  * Builds the published dependency list from what the bundle really imports, so it can't drift.
  * Workspace packages get a caret on the current minor: the bundle stays on compatible releases,
- * and a patch release deployed from main installs before its packages finish publishing.
+ * and a patch release deployed from main installs before its packages finish publishing. `-0` lets
+ * a prerelease install: `^1.0.0` doesn't match 1.0.0-beta.1, the only kind of 1.0 there is before 1.0.0.
  */
-function resolveDependencies(imports: string[]) {
+export function resolveDependencies(imports: string[]) {
     const dependencies: Record<string, string> = packageJson.dependencies
     const [major, minor] = packageJson.version.split('.')
     const names = imports.map((id) => id.split('/').slice(0, id.startsWith('@') ? 2 : 1).join('/'))
@@ -23,7 +24,7 @@ function resolveDependencies(imports: string[]) {
             .sort()
             .map((name) => {
                 const range = dependencies[name]
-                return [name, range.startsWith('workspace:') ? `^${major}.${minor}.0` : range]
+                return [name, range.startsWith('workspace:') ? `^${major}.${minor}.0-0` : range]
             })
     )
 }

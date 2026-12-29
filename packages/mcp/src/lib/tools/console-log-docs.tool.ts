@@ -90,7 +90,7 @@ try {
 | Scenario | Use |
 | --- | --- |
 | Development feedback, CLI scripts, startup messages | \`@qnx/log\` |
-| Production logging, persistent records, file rotation | \`@qnx/winston\` |`
+| Application and request logs, JSON for log collectors, optional log files | \`@qnx/winston\` |`
 }
 
 export function registerConsoleLogDocsTool(server: McpServer) {
@@ -98,7 +98,7 @@ export function registerConsoleLogDocsTool(server: McpServer) {
         'get-console-log-docs',
         {
             ...readOnlyTool('@qnx/log docs'),
-            description: 'Get documentation for @qnx/log — lightweight colorized terminal output for development, CLI scripts, and startup messages. Use instead of @qnx/winston when you need visible terminal feedback without file persistence. Pass "all" for the full reference.',
+            description: 'Get documentation for @qnx/log — lightweight colorized terminal output for development, CLI scripts, and startup messages. Use instead of @qnx/winston for human-facing terminal feedback rather than application logs. Pass "all" for the full reference.',
             inputSchema: {
                 topic: z.enum(topics).describe('usage | types | patterns | all')
             }

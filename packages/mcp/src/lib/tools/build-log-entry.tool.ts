@@ -3,11 +3,14 @@ import { z } from 'zod'
 import { quote } from './quote'
 import { jsonResult, readOnlyTool } from './shared'
 
-// Ordered by severity. @qnx/winston writes `debug` and everything before it.
+// Ordered by severity. A logger writes its level and every level before it.
 const logLevels = ['error', 'warn', 'info', 'http', 'verbose', 'debug', 'silly'] as const
-const LOWEST_WRITTEN_LEVEL = logLevels.indexOf('debug')
+type LogLevel = typeof logLevels[number]
 
-const levelDescriptions: Record<typeof logLevels[number], string> = {
+/** The default level of @qnx/winston, when LOG_LEVEL isn't set. */
+const defaultLevels = { development: 'debug', production: 'info' } as const
+
+const levelDescriptions: Record<LogLevel, string> = {
     error: 'Failures that need attention',
     warn: 'Recoverable issues or deprecations',
     info: 'General operational events',
@@ -30,52 +33,40 @@ function sortKeys(value: unknown): unknown {
     )
 }
 
+const writes = (threshold: LogLevel, level: LogLevel) => logLevels.indexOf(level) <= logLevels.indexOf(threshold)
+
 /**
- * Builds the entry the way winston does. @qnx/winston can't run here because importing it creates a
- * log directory, which fails on a read-only host. tools.contract.spec.ts checks this against its real output.
+ * Builds the JSON line @qnx/winston writes, without calling it: configuring the real logger here
+ * would change the server's own. winston.contract.spec.ts checks this against its real output.
  */
 function buildEntry(level: string, message: string, metadata: Record<string, unknown> = {}, errorMessage?: string) {
-    const entry: Record<string, unknown> = { ...metadata, level, message, timestamp: new Date().toISOString() }
-    const hasMetadata = Object.keys(metadata).length > 0
-
+    const { message: extra, ...fields } = metadata
+    const entry: Record<string, unknown> = { ...fields, level, message, timestamp: new Date().toISOString() }
+    // As winston does, a metadata `message` is added to the entry's message.
+    if (typeof extra === 'string' && extra) entry.message = `${message} ${extra}`
     if (errorMessage !== undefined) {
-        const stack = `Error: ${errorMessage}\n${STACK_PREVIEW}`
-        if (hasMetadata) {
-            entry.errorMessage = errorMessage
-            entry.stack = stack
-        } else {
-            // Passing the Error itself: winston appends its message and copies its stack.
-            entry.message = `${message} ${errorMessage}`
-            entry.stack = stack
-        }
-    } else if (typeof metadata.message === 'string' && metadata.message) {
-        // Winston appends a metadata `message` to the log message rather than replacing it.
-        entry.message = `${message} ${metadata.message}`
+        entry.error = { name: 'Error', message: errorMessage, stack: `Error: ${errorMessage}\n${STACK_PREVIEW}` }
     }
     return sortKeys(entry)
 }
 
 function buildCall(level: string, message: string, metadata: Record<string, unknown> = {}, errorMessage?: string) {
-    const hasMetadata = Object.keys(metadata).length > 0
-    if (errorMessage !== undefined) {
-        const args = hasMetadata
-            ? `{ ...${JSON.stringify(metadata)}, errorMessage: err.message, stack: err.stack }`
-            : 'err'
-        return `logger.${level}(${quote(message)}, ${args})`
-    }
-    return `logger.${level}(${quote(message)}${hasMetadata ? `, ${JSON.stringify(metadata)}` : ''})`
+    const args = [quote(message)]
+    if (errorMessage !== undefined) args.push('err')
+    if (Object.keys(metadata).length > 0) args.push(JSON.stringify(metadata))
+    return `logger.${level}(${args.join(', ')})`
 }
 
 export function registerBuildLogEntryTool(server: McpServer) {
     server.registerTool(
         'build-file-log-entry',
         {
-            ...readOnlyTool('Preview a file log entry'),
+            ...readOnlyTool('Preview a log entry'),
             description: [
-                'Preview what a @qnx/winston logger call writes to the log file, and get the call.',
-                'Pass errorMessage to preview logging a caught Error: logger.error(\'message\', err) is the form that keeps its stack. An Error nested in metadata, such as { error: err }, is written as {} and loses its message and stack.',
+                'Preview the JSON line a @qnx/winston logger call writes, in production on the console or in a log file, and get the call.',
+                'Pass errorMessage to preview logging a caught Error: it is written under "error" with its name, message and stack, wherever it is passed in the call.',
                 '',
-                'silly entries are never written: the file only receives debug and above.'
+                'Says whether the level is written by default: debug and above in development, info and above in production. LOG_LEVEL or configureLogger({ level }) change that.'
             ].join('\n'),
             inputSchema: {
                 level: z.enum(logLevels).describe(
@@ -83,27 +74,30 @@ export function registerBuildLogEntryTool(server: McpServer) {
                 ),
                 message: z.string().describe('The log message'),
                 metadata: z.record(z.string(), z.unknown()).optional().describe(
-                    'Optional structured metadata to attach (e.g. { userId: 1 }). Don\'t nest an Error here.'
+                    'Optional structured metadata to attach (e.g. { userId: 1 })'
                 ),
                 errorMessage: z.string().optional().describe(
-                    'The message of a caught Error you are logging, to preview how its message and stack are written'
+                    'The message of a caught Error you are logging, to preview how it is written'
                 )
             }
         },
         async ({ level, message, metadata, errorMessage }) => {
-            const written = logLevels.indexOf(level) <= LOWEST_WRITTEN_LEVEL
+            const writtenIn = {
+                development: writes(defaultLevels.development, level),
+                production: writes(defaultLevels.production, level)
+            }
             const notes: string[] = []
 
-            if (!written) {
-                notes.push(`${level} is below the logger's debug threshold, so this call writes nothing. Use debug or above.`)
+            if (!writtenIn.development) {
+                notes.push(`${level} is below the default level in every environment, so this call writes nothing unless you set LOG_LEVEL=${level} or configureLogger({ level: '${level}' }).`)
+            } else if (!writtenIn.production) {
+                notes.push(`${level} is below the production default (info), so this entry is written only in development unless you set LOG_LEVEL.`)
             }
-            for (const key of Object.keys(metadata ?? {})) {
-                if (/^(error|err|e|exception)$/i.test(key)) {
-                    notes.push(`If "${key}" holds an Error instance, it's written as {}, with no message or stack. Pass the Error as the second argument instead: use errorMessage to preview that.`)
-                }
+            if (errorMessage !== undefined && level !== 'error' && level !== 'warn') {
+                notes.push('Errors are usually logged at error, or at warn when they are handled.')
             }
-            if (errorMessage !== undefined && metadata && Object.keys(metadata).length > 0) {
-                notes.push('Winston only reads one Error argument, so to keep metadata as well, copy the Error\'s message and stack into the metadata as this snippet does.')
+            if (errorMessage !== undefined && level === 'error') {
+                notes.push('In an Express route, you don\'t need to log an error you rethrow: with setResponseOptions({ onServerError: logServerError }) and app.use(requestLogger), @qnx/winston writes it with its request.')
             }
 
             const body = buildCall(level, message, metadata, errorMessage)
@@ -112,8 +106,9 @@ export function registerBuildLogEntryTool(server: McpServer) {
             return jsonResult({
                 level,
                 description: levelDescriptions[level],
-                written,
-                fileEntry: written ? buildEntry(level, message, metadata, errorMessage) : null,
+                written: writtenIn.development,
+                writtenIn,
+                entry: writtenIn.development ? buildEntry(level, message, metadata, errorMessage) : null,
                 snippet: `import { logger } from '@qnx/winston'\n\n${call}`,
                 ...(notes.length > 0 && { notes })
             })

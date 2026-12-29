@@ -17,9 +17,17 @@ export function captureResponse(send: (res: ExResponse) => unknown): CapturedRes
             captured.statusCode = code
             return res
         },
-        send(body: unknown) {
+        // @qnx/response 1.0 sends with res.json; send is kept for a body sent another way.
+        json(body: unknown) {
             // What a client receives: JSON has no undefined values or class instances.
             captured.body = JSON.parse(JSON.stringify(body))
+            return res
+        },
+        send(body: unknown) {
+            captured.body = body
+            return res
+        },
+        end() {
             return res
         }
     }
@@ -27,10 +35,12 @@ export function captureResponse(send: (res: ExResponse) => unknown): CapturedRes
     return captured
 }
 
-/** Node and Express reject anything else, so the response never reaches the client. */
-export function isValidStatusCode(code: number) {
-    return Number.isInteger(code) && code >= 100 && code <= 999
+/**
+ * The statuses @qnx/response 1.0 accepts: an ApiError takes 400-599 and setStatusCode takes
+ * 200-599. Both throw a RangeError for anything else. */
+export function isValidStatusCode(code: number, kind: 'success' | 'error' = 'error') {
+    return Number.isInteger(code) && code >= (kind === 'error' ? 400 : 200) && code <= 599
 }
 
 export const INVALID_STATUS_MESSAGE =
-    'Express throws a RangeError for a status code outside 100-999, so no error response is sent and the request falls through to the app\'s error handler.'
+    'An error status must be an integer from 400 to 599, and a success status from 200 to 599. Anything else throws a RangeError where the error or response is created.'

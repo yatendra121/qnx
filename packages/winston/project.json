@@ -7,6 +7,7 @@
   "targets": {
     "build": {
       "executor": "nx:run-commands",
+      "inputs": ["default", "^default", "{workspaceRoot}/tools/scripts/esm-declarations.mjs"],
       "outputs": ["{workspaceRoot}/packages/winston/dist"],
       "options": {
         "commands": [
@@ -17,13 +18,6 @@
         ],
         "cwd": "packages/winston",
         "outputPath": "packages/winston/dist"
-      }
-    },
-    "build-nx": {
-      "dependsOn": ["^build"],
-      "outputs": ["{projectRoot}/{options.outDir}", "{projectRoot}/dist"],
-      "options": {
-        "outDir": "../../dist/packages/winston"
       }
     },
     "publish": {
@@ -38,8 +32,23 @@
       "options": {
         "command": "vitest run",
         "cwd": "packages/winston",
-        "passWithNoTests": true,
+        "passWithNoTests": false,
         "coverage.reportsDirectory": "../../coverage/packages/winston"
+      }
+    },
+    "test-package": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["build"],
+      "cache": true,
+      "inputs": ["default", "^default"],
+      "options": {
+        "commands": [
+          "vitest run -c vitest.package.config.mts",
+          "tsc -p package-tests/tsconfig.json",
+          "tsc -p package-tests/types/tsconfig.json"
+        ],
+        "parallel": false,
+        "cwd": "packages/winston"
       }
     }
   }

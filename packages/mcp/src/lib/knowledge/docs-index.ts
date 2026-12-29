@@ -54,7 +54,7 @@ function sectionsFor(config: McpServerConfig): DocSection[] {
         sections.push({
             package: '@qnx/errors',
             source: 'get-error-class-docs { "errorClass": "all" }',
-            title: 'Customizing error codes',
+            title: 'Status codes are fixed: custom statuses and error codes',
             text: errorCodesDocs
         })
     }

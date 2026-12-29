@@ -1,182 +1,188 @@
-type ApiErrorCode = string
-type ApiErrors = Record<string, string[]>
-type ApiMessage = string
-type ApiError = string
+/**
+ * Typed access to the JSON bodies `@qnx/response` sends. The types are declared here, not
+ * imported, so this package has no dependencies and runs in browsers. A type test checks they
+ * match the server's.
+ */
+
+/** Field errors: every field has a list of messages, such as `{ email: ['Email is taken.'] }`. */
+export type ApiResponseErrors = Record<string, string[]>
 
 /**
- * Interface defining methods to access various properties of an API response.
- *
- * @template T - The type of the response data.
+ * An error body's `errorCode`: one of the codes the `@qnx/errors` classes send, or your own,
+ * such as `'email_taken'`. The built-in codes are listed so editors suggest them, for example
+ * in `switch (error.getErrorCode())`. Any other string is still accepted.
  */
-interface ApiResponseInterface<T> {
-    getData: () => T | undefined
-    getMessage: () => ApiMessage | undefined
-    getErrorCode(): ApiErrorCode | undefined
-    getErrors(): ApiErrors | undefined
-    getError(): ApiError | undefined
-}
+export type ApiErrorCode =
+    | 'validation_failed'
+    | 'bad_request'
+    | 'unauthenticated'
+    | 'forbidden'
+    | 'not_found'
+    | 'conflict'
+    | 'too_many_requests'
+    | 'server_error'
+    // `string & {}` keeps custom codes allowed without collapsing the union into plain `string`.
+    | (string & {})
 
 /**
- * Represents the structure of the value returned by the API.
- *
- * @template T - The type of the response data.
+ * Any body `@qnx/response` sends, success or error. `Extra` types the fields a success adds with
+ * `setAdditional`, such as `{ total: number }`. They are optional, because an error body has none.
  */
-export interface ApiResponseValue<T = any> {
+export type ApiResponseValue<T = unknown, Extra extends object = Record<string, unknown>> = {
     readonly data?: T
-    readonly errorCode?: ApiErrorCode
-    readonly error?: ApiError
-    readonly errors?: ApiErrors
-    readonly message?: ApiMessage
-    readonly serverError?: any
+    readonly message?: string
+    readonly error?: string
+    readonly errorCode?: string
+    readonly errors?: ApiResponseErrors
+    /** Fields the server added, such as pagination. */
+    readonly [field: string]: unknown
+} & Partial<Extra>
+
+/**
+ * The body of a success response (status below 400). `Extra` types the fields the server adds
+ * with `setAdditional`, such as `{ total: number }`.
+ */
+export type ApiSuccessResponseValue<T = unknown, Extra extends object = Record<string, unknown>> = {
+    readonly data?: T
+    readonly message?: string
+    readonly [field: string]: unknown
+} & Extra
+
+/** The body of an error response (status 400 or higher). */
+export interface ApiErrorResponseValue {
+    readonly message?: string
+    readonly error?: string
+    readonly errorCode: string
+    readonly errors?: ApiResponseErrors
+    readonly [field: string]: unknown
 }
 
 /**
- * Class to collect and provide data from an API response.
+ * Any response body, when you don't know yet whether it's a success or an error.
  *
- * @template T - The type of the response data.
+ * @example
+ * const response = new ApiResponse<User>(await res.json())
+ * if (response.getErrorCode()) showError(response.getError())
+ * else showUser(response.getData())
  */
-class ApiResponse<T = any> implements ApiResponseInterface<T> {
-    constructor(private readonly response: ApiResponseValue<T> = {}) {}
+export class ApiResponse<T = unknown, Extra extends object = Record<string, unknown>> {
+    // `[Extra][...]` stops TypeScript inferring Extra from the body; see ApiSuccessResponse.
+    constructor(
+        private readonly response: ApiResponseValue<T, [Extra][Extra extends unknown ? 0 : never]> = {}
+    ) {}
 
-    /**
-     * Gets the error code from the response.
-     *
-     * @returns The error code, if present.
-     */
+    /** The body's `data`. */
+    getData(): T | undefined {
+        return this.response.data
+    }
+
+    /** The body's `message`, such as `'User created.'`. */
+    getMessage(): string | undefined {
+        return this.response.message
+    }
+
+    /** The error message of an error response. */
+    getError(): string | undefined {
+        return this.response.error
+    }
+
+    /** The `errorCode` of an error response, such as `'validation_failed'`. Undefined for a success. */
     getErrorCode(): ApiErrorCode | undefined {
         return this.response.errorCode
     }
 
-    /**
-     * Gets the errors from the response.
-     *
-     * @returns An object containing the errors, if present.
-     */
-    getErrors(): ApiErrors | undefined {
-        return this.response.errors
+    /** Field errors, such as `{ email: ['Email is taken.'] }`. `{}` when there are none. */
+    getErrors(): ApiResponseErrors {
+        return this.response.errors ?? {}
     }
 
     /**
-     * Gets the error message from the response.
-     *
-     * @returns The error message, if present.
+     * A field the server added with `setAdditional`, such as `total`, typed by `Extra` (nothing
+     * checks it). Undefined when the body doesn't have it, such as an error body.
      */
-    getError(): ApiError | undefined {
-        return this.response.error
-    }
-
-    /**
-     * Gets the message from the response.
-     *
-     * @returns The message, if present.
-     */
-    getMessage(): ApiMessage | undefined {
-        return this.response.message
-    }
-
-    /**
-     * Gets the data from the response.
-     *
-     * @returns The data, if present.
-     */
-    getData(): T | undefined {
-        return this.response.data
+    getField<K extends keyof Extra & string>(name: K): Extra[K] | undefined {
+        return (this.response as Partial<Extra>)[name]
     }
 }
 
 /**
- * Interface defining methods to access properties of a successful API response.
+ * Whether a value is an error body that `@qnx/response` sent: an object with a string
+ * `errorCode`, which every error body has and a success never does. Use it to decide by the
+ * body rather than the status, so 403, 404, 409 and 429 bodies are read too, and a body from
+ * something else, such as a proxy's HTML error page, isn't.
  *
- * @template T - The type of the response data.
+ * @example
+ * const body = axiosError.response?.data
+ * if (isApiErrorResponse(body)) form.setErrors(new ApiErrorResponse(body).getErrors())
  */
-interface ApiSuccessResponseInterface<T> {
-    getData: () => T
-    getMessage: () => ApiMessage
+export function isApiErrorResponse(value: unknown): value is ApiErrorResponseValue {
+    return (
+        typeof value === 'object' &&
+        value !== null &&
+        typeof (value as { errorCode?: unknown }).errorCode === 'string'
+    )
 }
 
 /**
- * Represents the structure of a successful API response value.
- * It includes the response data and a message.
+ * The body of a success response. `Extra` types the fields the server adds with
+ * `setAdditional`, such as pagination.
  *
- * @template T - The type of the response data.
- */
-export type ApiSuccessResponseValue<T> = Pick<Required<ApiResponseValue<T>>, 'data' | 'message'>
-
-/**
- * Class to collect and provide data from a successful API response.
+ * @example
+ * const user = new ApiSuccessResponse<User>(await res.json()).getData()
  *
- * @template T - The type of the response data.
+ * const page = new ApiSuccessResponse<User[], { total: number }>(await res.json())
+ * page.getData() // User[]
+ * page.getField('total') // number
  */
-class ApiSuccessResponse<T> implements ApiSuccessResponseInterface<T> {
-    constructor(private readonly response: ApiSuccessResponseValue<T>) {}
+export class ApiSuccessResponse<T = unknown, Extra extends object = Record<string, unknown>> {
+    // `[Extra][...]` stops TypeScript inferring Extra from the body, like the built-in NoInfer of
+    // TypeScript 5.4, which consumers on older versions don't have. Extra comes only from your
+    // type argument, so `getField('total')` compiles without one.
+    constructor(
+        private readonly response: ApiSuccessResponseValue<T, [Extra][Extra extends unknown ? 0 : never]>
+    ) {}
 
-    /**
-     * Gets the data from the response.
-     *
-     * @returns The response data.
-     */
+    /** The body's `data`, typed as you declare it (nothing checks it). */
     getData(): T {
-        return this.response.data
+        return this.response.data as T
+    }
+
+    /** The body's `message`, such as `'User created.'`. */
+    getMessage(): string | undefined {
+        return this.response.message
     }
 
     /**
-     * Gets the message from the response.
-     *
-     * @returns The response message.
+     * A field the server added with `setAdditional`, such as `total`, typed by `Extra`
+     * (nothing checks it).
      */
-    getMessage(): ApiMessage {
-        return this.response.message
+    getField<K extends keyof Extra & string>(name: K): Extra[K] {
+        return (this.response as Extra)[name]
     }
 }
 
 /**
- * Interface defining methods to access properties of an error API response.
+ * The body of an error response.
+ *
+ * @example
+ * const error = new ApiErrorResponse(await res.json())
+ * if (error.getErrorCode() === 'validation_failed') form.setErrors(error.getErrors())
  */
-interface ApiErrorResponseInterface {
-    getError: () => string
-    getErrors: () => Record<string, string[]> | undefined
-    getErrorCode: () => string | undefined
-}
-
-/**
- * Represents the structure of an error API response value.
- * It includes error details such as error message and error codes.
- */
-export type ApiErrorResponseValue = Pick<Required<ApiResponseValue<unknown>>, 'errors' | 'error'> &
-    Pick<ApiResponseValue<unknown>, 'errorCode'>
-
-/**
- * Class to collect and provide data from an error API response.
- */
-class ApiErrorResponse implements ApiErrorResponseInterface {
+export class ApiErrorResponse {
     constructor(private readonly response: ApiErrorResponseValue) {}
 
-    /**
-     * Gets the error message from the response.
-     *
-     * @returns The error message.
-     */
-    getError() {
+    /** The error message, safe to show to the user. */
+    getError(): string | undefined {
         return this.response.error
     }
 
-    /**
-     * Gets the errors from the response.
-     *
-     * @returns An object containing the errors, if present.
-     */
-    getErrors() {
-        return this.response.errors
-    }
-
-    /**
-     * Gets the error code from the response.
-     *
-     * @returns The error code, if present.
-     */
-    getErrorCode() {
+    /** The `errorCode`, such as `'validation_failed'` or `'not_found'`. */
+    getErrorCode(): ApiErrorCode {
         return this.response.errorCode
     }
-}
 
-export { ApiResponse, ApiSuccessResponse, ApiErrorResponse }
+    /** Field errors, such as `{ email: ['Email is taken.'] }`. `{}` when there are none. */
+    getErrors(): ApiResponseErrors {
+        return this.response.errors ?? {}
+    }
+}

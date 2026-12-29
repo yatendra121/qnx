@@ -87,6 +87,7 @@ export function compileStrict(snippets: Record<string, string>, repoRoot: string
             '@qnx/errors': ['packages/errors/src/index.ts'],
             '@qnx/response': ['packages/response/src/index.ts'],
             '@qnx/winston': ['packages/winston/src/index.ts'],
+            '@qnx/pino': ['packages/pino/src/index.ts'],
             '@qnx/log': ['packages/log/src/index.ts'],
             '@qnx/core-helpers': ['packages/core-helpers/src/index.ts'],
             '@qnx/interfaces': ['packages/interfaces/src/index.ts'],

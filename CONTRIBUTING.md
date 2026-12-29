@@ -62,10 +62,34 @@ Please adhere to the coding standards and style guidelines used throughout the Q
 Before submitting your pull request, ensure that all tests pass successfully. You can run the tests using the following command:
 
 ```bash
-nx run affected:test
+pnpm affected:test
 ```
 ### Documentation
 Update the documentation as necessary to reflect your changes. Clear and comprehensive documentation helps other contributors and users understand how to use the libraries effectively.
+
+## Releasing
+For maintainers. All packages share one version, and GitHub Actions publishes them when a version tag is pushed. Don't run `npm publish` yourself.
+
+1. Describe the changes in a new file, `.nx/version-plans/version-plan-<timestamp>.md`. Its text becomes the changelog entry. Use `prerelease` for a beta, or `patch`, `minor` or `major` for a stable release:
+   ```md
+   ---
+   __default__: prerelease
+   ---
+
+   @qnx/response: what changed, for the people who use it
+   ```
+2. Commit it, push, and wait for CI to pass.
+3. Check the new version and changelog. Leave out `--preid beta` for a stable release:
+   ```bash
+   pnpm release --preid beta --dry-run
+   ```
+4. Run the same command without `--dry-run`. It updates the versions and `CHANGELOG.md`, commits and tags. Answer no if it asks to publish.
+5. Push the commit and the tag:
+   ```bash
+   git push --follow-tags
+   ```
+
+A beta is published under the `next` tag on npm, and a stable version under `latest`.
 
 ## Code of Conduct
 Please note that we have a [Code of Conduct](https://github.com/yatendra121/qnx/blob/main/CODE_OF_CONDUCT.md). By participating in this project, you agree to abide by its terms. We are committed to providing a welcoming and respectful environment for all contributors.

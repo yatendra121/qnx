@@ -10,7 +10,7 @@ interface BehaviorChange {
     action: string
 }
 
-const LEAK_ACTION = 'Before production, use safeHandler from get-response-docs { "pattern": "server-error" }'
+const LOG_ACTION = 'Log unexpected errors with setResponseOptions({ onServerError }), and convert database errors with mapError: get-response-docs { "pattern": "server-error" }'
 
 const migrations: Record<LegacyPattern, { description: string; before: string; after: string; changes: BehaviorChange[] }> = {
     'callback-query': {
@@ -21,9 +21,9 @@ const migrations: Record<LegacyPattern, { description: string; before: string; a
         res.json({ data: rows })
     })
 })`,
-        after: `import { asyncValidatorHandler } from '@qnx/response'
+        after: `import { apiHandler } from '@qnx/response'
 
-router.get('/users', asyncValidatorHandler(async (req) => {
+router.get('/users', apiHandler(async (req) => {
     const rows = await db.query('SELECT * FROM users')
     return rows // auto-wrapped as { data: rows }
 }))`,
@@ -31,13 +31,13 @@ router.get('/users', asyncValidatorHandler(async (req) => {
             {
                 aspect: 'DB error body',
                 before: '500 `{ error: message }`',
-                after: '500 `{ serverError: { name, message, stack } }`, so the stack trace now reaches the client',
-                action: LEAK_ACTION
+                after: "500 `{ message: 'Something went wrong. Please try again.', error: …, errorCode: 'server_error' }`; the error goes to `onServerError`",
+                action: LOG_ACTION
             }
         ]
     },
     'callback-try-catch': {
-        description: 'Route using async/await with manual try/catch and res.status() calls. Remove the try/catch — asyncValidatorHandler catches all errors automatically. Keep any non-200 status with setStatusCode.',
+        description: 'Route using async/await with manual try/catch and res.status() calls. Remove the try/catch — apiHandler catches all errors automatically. Keep any non-200 status with setStatusCode.',
         before: `router.post('/users', async (req, res) => {
     try {
         const user = await User.create(req.body)
@@ -46,24 +46,24 @@ router.get('/users', asyncValidatorHandler(async (req) => {
         res.status(500).json({ error: err.message })
     }
 })`,
-        after: `import { asyncValidatorHandler, ApiResponse } from '@qnx/response'
+        after: `import { apiHandler, initializeApiResponse } from '@qnx/response'
 
-router.post('/users', asyncValidatorHandler(async (req) => {
+router.post('/users', apiHandler(async (req) => {
     const user = await User.create(req.body)
-    return ApiResponse.getInstance().setStatusCode(201).setData(user).setMessage('Created.')
+    return initializeApiResponse().setStatusCode(201).setData(user).setMessage('Created.')
     // errors thrown here are caught automatically — no try/catch needed
 }))`,
         changes: [
             {
                 aspect: 'Unexpected error body',
                 before: '500 `{ error: message }`',
-                after: '500 `{ serverError: { name, message, stack } }`, so the stack trace now reaches the client',
-                action: LEAK_ACTION
+                after: "500 `{ message: 'Something went wrong. Please try again.', error: …, errorCode: 'server_error' }`; the error goes to `onServerError`",
+                action: LOG_ACTION
             }
         ]
     },
     'promise-chain': {
-        description: 'Route using .then()/.catch() promise chains. Replace with async/await inside asyncValidatorHandler. Throw ApiError for a status such as 404: InvalidValueError would change it to 400.',
+        description: 'Route using .then()/.catch() promise chains. Replace with async/await inside apiHandler. Throw ApiError for a status such as 404: InvalidValueError would change it to 400.',
         before: `router.get('/users/:id', (req, res) => {
     User.findById(req.params.id)
         .then(user => {
@@ -72,31 +72,32 @@ router.post('/users', asyncValidatorHandler(async (req) => {
         })
         .catch(err => res.status(500).json({ error: err.message }))
 })`,
-        after: `import { asyncValidatorHandler } from '@qnx/response'
+        after: `import { apiHandler } from '@qnx/response'
 import { ApiError } from '@qnx/errors'
 
-router.get('/users/:id', asyncValidatorHandler(async (req) => {
+router.get('/users/:id', apiHandler(async (req) => {
     const user = await User.findById(req.params.id)
-    if (!user) throw new ApiError('Not found', 404)
+    if (!user) throw new ApiError('Not found', { status: 404 })
     return user // auto-wrapped as { data: user }
 }))`,
         changes: [
             {
                 aspect: '404 body',
-                before: '`{ error: \'Not found\' }`',
-                after: '`{ message: \'Not found\' }`',
+                before: "`{ error: 'Not found' }`",
+                after: "`{ message: 'Not found' }`",
                 action: 'Update clients that read `error`, or use `ApiError` with field errors if they need it'
             },
             {
                 aspect: 'Unexpected error body',
                 before: '500 `{ error: message }`',
-                after: '500 `{ serverError: { name, message, stack } }`, so the stack trace now reaches the client',
-                action: LEAK_ACTION
+                after: "500 `{ message: 'Something went wrong. Please try again.', error: …, errorCode: 'server_error' }`; the error goes to `onServerError`",
+                action: LOG_ACTION
             }
         ]
     },
     'express-next': {
-        description: 'Route that calls next(err) to forward errors to the app\'s Express error handler. asyncValidatorHandler handles errors itself and never calls that handler, so keep next(err) if you rely on it for logging or sanitising errors.',
+        description:
+            "Route that calls next(err) to forward errors to the app's Express error handler. apiHandler handles errors itself and never calls that handler, so keep next(err) if you rely on it for logging or sanitising errors.",
         before: `router.put('/users/:id', async (req, res, next) => {
     try {
         const updated = await User.update(req.params.id, req.body)
@@ -105,9 +106,9 @@ router.get('/users/:id', asyncValidatorHandler(async (req) => {
         next(err)
     }
 })`,
-        after: `import { asyncValidatorHandler } from '@qnx/response'
+        after: `import { apiHandler } from '@qnx/response'
 
-router.put('/users/:id', asyncValidatorHandler(async (req, res, next) => {
+router.put('/users/:id', apiHandler(async (req, res, next) => {
     try {
         const updated = await User.update(req.params.id, req.body)
         return updated // auto-wrapped as { data: updated }
@@ -120,8 +121,8 @@ router.put('/users/:id', asyncValidatorHandler(async (req, res, next) => {
             {
                 aspect: 'If you remove the try/catch',
                 before: 'Errors go to your error handler, which controls the body',
-                after: 'The handler is skipped, and the message and stack trace reach the client',
-                action: 'Keep `next(err)` as shown, or use safeHandler from get-response-docs { "pattern": "server-error" }'
+                after: 'Your error handler is skipped: the client gets the @qnx/response error body, and unexpected errors go to `onServerError`',
+                action: 'Keep `next(err)` as shown, or move your error handler\'s logging to setResponseOptions({ onServerError }): get-response-docs { "pattern": "server-error" }'
             },
             {
                 aspect: '@qnx/errors thrown inside the try',
@@ -157,7 +158,7 @@ export function renderCodeAnalysis(code: string) {
     return [
         '## Your code',
         `Detected: ${patterns.length > 0 ? patterns.map((pattern) => `\`${pattern}\``).join(', ') : 'direct `res` responses'}.`,
-        'This is pattern matching on your source, not a parse, so check it against the code. Apply these conversions inside `asyncValidatorHandler(async (req, res, next) => { ... })`:',
+        'This is pattern matching on your source, not a parse, so check it against the code. Apply these conversions inside `apiHandler(async (req, res, next) => { ... })`:',
         rows.length > 0
             ? `| Line | Your code | Becomes | Note |\n| --- | --- | --- | --- |\n${rows.join('\n')}`
             : 'No direct `res` responses were found to convert.',
@@ -169,8 +170,8 @@ export function registerTransformHandlerTool(server: McpServer) {
     server.registerTool(
         'transform-to-async-handler',
         {
-            ...readOnlyTool('Migrate a route to asyncValidatorHandler'),
-            description: 'Migrate an Express route to asyncValidatorHandler (@qnx/response). Pass your route as `code` to get line-by-line conversions that keep its status codes, the patterns detected, and the behaviour changes to check. Or pass `pattern` for a tested before/after example: callback-query, callback-try-catch, promise-chain, express-next.',
+            ...readOnlyTool('Migrate a route to apiHandler'),
+            description: 'Migrate an Express route to apiHandler (@qnx/response). Pass your route as `code` to get line-by-line conversions that keep its status codes, the patterns detected, and the behaviour changes to check. Or pass `pattern` for a tested before/after example: callback-query, callback-try-catch, promise-chain, express-next.',
             inputSchema: {
                 pattern: z.enum(legacyPatterns).optional().describe(
                     'callback-query | callback-try-catch | promise-chain | express-next. Optional when code is given: detected automatically.'

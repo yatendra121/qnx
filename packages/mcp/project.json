@@ -16,7 +16,7 @@
     "publish": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "pnpm publish --no-git-checks",
+        "command": "pnpm publish --no-git-checks --tag $(node ../../../tools/scripts/dist-tag.mjs)",
         "cwd": "packages/mcp/stdio"
       }
     },

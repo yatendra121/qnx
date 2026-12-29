@@ -9,6 +9,10 @@ jobs:
   publish-npm:
     runs-on: ubuntu-latest
 
+    # Build what is published here, instead of downloading it from the shared Nx Cloud cache.
+    env:
+      NX_NO_CLOUD: 'true'
+
     strategy:
       matrix:
         node: [22.x]
@@ -41,6 +45,9 @@ jobs:
           echo "BASE: ${{ env.NX_BASE }}"
           echo "HEAD: ${{ env.NX_HEAD }}"
 
+      - name: Typecheck
+        run: pnpm affected:typecheck
+
       - name: Unit Test
         run: pnpm affected:test
 
@@ -49,6 +56,10 @@ jobs:
 
       - name: Build
         run: pnpm affected:build
+
+      # Tests the built files as consumers load them, before they are published.
+      - name: Package Test
+        run: pnpm affected:test-package
 
       - run: pnpm affected:publish
         env:

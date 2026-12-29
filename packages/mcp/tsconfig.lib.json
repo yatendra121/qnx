@@ -3,6 +3,7 @@
   "compilerOptions": {
     "rootDir": "../..",
     "paths": {
+      "@qnx/client": ["../client/src/index.ts"],
       "@qnx/crypto": ["../crypto/src/index.ts"],
       "@qnx/errors": ["../errors/src/index.ts"],
       "@qnx/response": ["../response/src/index.ts"],

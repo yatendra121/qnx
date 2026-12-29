@@ -116,9 +116,8 @@ describe('createMcpServer (via InMemoryTransport / stdio-equivalent)', () => {
             expect(content.type).toBe('text')
             const data = JSON.parse(content.text)
             expect(data.errorClass).toBe('ValidationError')
-            expect(data.code).toBeDefined()
-            expect(data.errorResponse).toBeDefined()
-            expect(data.errorResponse.errors).toHaveProperty('email')
+            expect(data.status).toBe(400)
+            expect(data.errors).toHaveProperty('email')
         })
 
         it('build-api-error returns an error message when fields are missing for ValidationError', async () => {
@@ -143,8 +142,9 @@ describe('createMcpServer (via InMemoryTransport / stdio-equivalent)', () => {
             expect(result.isError).toBeFalsy()
             const data = JSON.parse((result.content[0] as { type: string; text: string }).text)
             expect(data.errorClass).toBe('UnauthenticatedUserError')
-            expect(data.code).toBeDefined()
-            expect(data.errorResponse).toBeNull()
+            expect(data.status).toBe(401)
+            expect(data.code).toBe('unauthenticated')
+            expect(data.errors).toBeNull()
         })
 
         it('build-api-response returns success shape with data and message', async () => {
