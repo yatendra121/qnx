@@ -1,6 +1,12 @@
 import { createPrivateKey, createPublicKey } from 'node:crypto'
 import { parseEnv } from 'node:util'
-import { calculateJwkThumbprint } from 'jose'
+import {
+    calculateJwkThumbprint,
+    compactDecrypt,
+    createLocalJWKSet,
+    importPKCS8,
+    jwtVerify
+} from 'jose'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import {
     authTokenEncryptionAlgorithms,
@@ -132,7 +138,7 @@ describe('keys from generateAuthKeys with the auth functions', () => {
     it.each(pairs)(
         'create and read a token with %s and %s, after a round trip through .env',
         async (jwtAlg, jweAlg) => {
-            const { env } = await generateAuthKeys({ jwtAlg, jweAlg })
+            const { env, jwks } = await generateAuthKeys({ jwtAlg, jweAlg })
             const { generateAuthToken, decryptAuthToken } = await loadAuthWith(
                 formatAuthKeyEnv(env)
             )
@@ -143,7 +149,25 @@ describe('keys from generateAuthKeys with the auth functions', () => {
             expect(payload.sub).toBe('user-42')
             expect(payload.jti).toBe(dbToken)
             const header = JSON.parse(Buffer.from(token.split('.')[0], 'base64url').toString())
-            expect(header.alg).toBe(jweAlg)
+            expect(header).toMatchObject({ alg: jweAlg, cty: 'JWT', kid: jwks.keys[1].kid })
+        }
+    )
+
+    it.each(authTokenSigningAlgorithms)(
+        'put the kid of the %s key in the JWT, so a JWKS with two signing keys can verify it',
+        async (jwtAlg) => {
+            const { env, jwks } = await generateAuthKeys({ jwtAlg })
+            const other = await generateAuthKeys({ jwtAlg })
+            const { generateAuthToken } = await loadAuthWith(formatAuthKeyEnv(env))
+
+            const { token } = await generateAuthToken('user')
+            const jweKey = await importPKCS8(env.JWE_PRIVATE_KEY, env.JWE_ALG)
+            const { plaintext } = await compactDecrypt(token, jweKey)
+            const keys = createLocalJWKSet({ keys: [...other.jwks.keys, ...jwks.keys] })
+            const { payload, protectedHeader } = await jwtVerify(plaintext, keys)
+
+            expect(payload.sub).toBe('user')
+            expect(protectedHeader.kid).toBe(jwks.keys[0].kid)
         }
     )
 

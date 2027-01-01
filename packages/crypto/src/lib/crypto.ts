@@ -25,12 +25,14 @@ export { jwtVerify } from 'jose'
 export const jweEncrypt = (
     plaintext: string,
     key: CryptoKey | KeyObject | JWK | Uint8Array,
-    options?: EncryptOptions & { alg: string; enc: string }
+    options?: EncryptOptions & { alg: string; enc: string; cty?: string; kid?: string }
 ): Promise<string> => {
     return new CompactEncrypt(new TextEncoder().encode(plaintext))
         .setProtectedHeader({
             alg: options?.alg ?? 'ECDH-ES+A128KW',
-            enc: options?.enc ?? 'A256CBC-HS512'
+            enc: options?.enc ?? 'A256CBC-HS512',
+            cty: options?.cty,
+            kid: options?.kid
         })
         .encrypt(key, options)
 }
@@ -69,11 +71,12 @@ export const jwtSign = (
         issuer?: string
         expirationTime?: string | number | Date
         alg?: string
+        kid?: string
         subject?: string
     }
 ): Promise<string> => {
     let signJWT = new SignJWT(payload)
-        .setProtectedHeader({ alg: options?.alg ?? 'ES256', typ: 'JWT' })
+        .setProtectedHeader({ alg: options?.alg ?? 'ES256', typ: 'JWT', kid: options?.kid })
         .setIssuedAt()
 
     if (options?.jti) signJWT = signJWT.setJti(options.jti)
