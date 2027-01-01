@@ -1,4 +1,12 @@
-import { type CryptoKey, type KeyObject, type JWK, importSPKI, jwtVerify, importPKCS8 } from 'jose'
+import {
+    type CryptoKey,
+    type KeyObject,
+    type JWK,
+    calculateJwkThumbprint,
+    importSPKI,
+    jwtVerify,
+    importPKCS8
+} from 'jose'
 import { v4 as uuidv4 } from 'uuid'
 import { jweDecrypt, jweEncrypt, jwtSign } from './crypto'
 
@@ -81,7 +89,10 @@ class KeyPair {
         const pkcs8Jwt = process.env['JWT_PRIVATE_KEY']
         if (!pkcs8Jwt) throw new Error('JWT private key is not found in environment variables.')
 
-        return (KeyPair.jwtPrivateKey = await importPKCS8(pkcs8Jwt, jwtAlg()))
+        // Extractable, because generateAuthToken calculates its thumbprint.
+        return (KeyPair.jwtPrivateKey = await importPKCS8(pkcs8Jwt, jwtAlg(), {
+            extractable: true
+        }))
     }
 
     /**
@@ -115,8 +126,18 @@ export const generateAuthToken = async (subject: string) => {
         KeyPair.getJwePublicKey()
     ])
 
-    const jwt = await jwtSign({}, jwtKey, { jti, subject, alg: jwtAlg() })
-    const jwe = await jweEncrypt(jwt, jweKey, { alg: jweAlg(), enc: 'A256CBC-HS512' })
+    // The same kid that generateAuthKeys gives the public keys in the JWKS.
+    const [jwtKid, jweKid] = await Promise.all(
+        [jwtKey, jweKey].map((key) => calculateJwkThumbprint(key as CryptoKey))
+    )
+
+    const jwt = await jwtSign({}, jwtKey, { jti, subject, alg: jwtAlg(), kid: jwtKid })
+    const jwe = await jweEncrypt(jwt, jweKey, {
+        alg: jweAlg(),
+        enc: 'A256CBC-HS512',
+        cty: 'JWT',
+        kid: jweKid
+    })
 
     return { token: jwe, dbToken: jti }
 }

@@ -234,6 +234,8 @@ const { token, dbToken } = await generateAuthToken('userId')
 // dbToken — unique identifier to store in the database
 ```
 
+The token and the JWT inside it each carry the `kid` their key has in the JWKS, so other services can pick the right key while you rotate. In a JWKS you made yourself, use the key's RFC 7638 thumbprint as its `kid`. The token's header also has `cty: "JWT"`.
+
 ### `decryptAuthToken`
 
 Decrypts and verifies the encrypted auth token.
